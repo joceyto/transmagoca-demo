@@ -1,0 +1,11 @@
+{
+  "name": "TRANSMAGOCA · Campo",
+  "short_name": "TRANSMAGOCA",
+  "start_url": "chofer.html",
+  "display": "standalone",
+  "background_color": "#002855",
+  "theme_color": "#002855",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

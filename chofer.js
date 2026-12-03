@@ -1,0 +1,488 @@
+/* TRANSMAGOCA · App de campo (choferes y operadores) */
+(function () {
+  'use strict';
+  const T = TMG, $ = s => document.querySelector(s), ic = T.icon, esc = T.esc;
+  const SESS = 'tmg_sess_chofer';
+  const CATS = ['Comida', 'Peaje', 'Cauchera', 'Reparación menor', 'Otro'];
+  let me = null, screen = 'home', F = null, E = null, Hs = null, sig = null, lastTotal = null, busy = false;
+  const isMobile = () => matchMedia('(pointer:coarse)').matches;
+
+  function num(s) {
+    s = String(s ?? '').trim().replace(/\s/g, '');
+    if (s === '') return NaN;
+    if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+    else if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+    return Number(s);
+  }
+  const fmtRead = (kind, n) => kind === 'km' ? T.fmtNum(n, 0) + ' km' : T.fmtNum(n, 1) + ' h';
+
+  function loadMe() {
+    const id = sessionStorage.getItem(SESS);
+    if (!id) return null;
+    return T.load().users.find(u => u.id === id && u.role === 'chofer') || null;
+  }
+  const needsHSE = db => { const sh = db.shifts[me.id]; return !(sh && sh.day === T.dayKey(Date.now())); };
+  const lastOf = (db, field) => { const r = db.records.filter(x => x.driverId === me.id && x[field]).sort((a, b) => b.ts - a.ts)[0]; return r ? r[field] : null; };
+  const balTotal = db => { const b = db.balances[me.id]; return b ? b.usd.comb + b.usd.viat + (b.ves.comb + b.ves.viat) / 1000 : 0; };
+
+  /* ---------- Encabezado ---------- */
+  function top() {
+    const q = T.getQueue().length, on = T.isOnline();
+    $('#top').innerHTML = `
+      <div class="brand"><div class="mark">T</div><div>TRANSMAGOCA<small>${me ? esc(me.name) : 'App de campo'}</small></div></div>
+      <div class="right">
+        ${me ? `<button class="net ${on ? '' : 'off'}" id="netBtn" title="Simular pérdida de señal"><span class="dot"></span>${on ? 'En línea' : 'Sin señal' + (q ? ` (${q})` : '')}</button>` : ''}
+        <button class="icon-btn" id="themeBtn" data-theme-icon title="Modo día / noche"></button>
+        ${me ? `<button class="icon-btn" id="outBtn" title="Salir">${ic('logout', 19)}</button>` : ''}
+      </div>`;
+    T.applyTheme();
+    $('#themeBtn').onclick = () => T.toggleTheme();
+    if (me) {
+      $('#netBtn').onclick = toggleNet;
+      $('#outBtn').onclick = () => { sessionStorage.removeItem(SESS); me = null; screen = 'home'; F = E = Hs = null; render(); };
+    }
+  }
+  function toggleNet() {
+    if (T.isOnline()) {
+      T.setForcedOffline(true);
+      T.toast('Sin señal (simulado). Los registros se guardan en el teléfono.', '');
+    } else {
+      T.setForcedOffline(false);
+      if (!navigator.onLine) T.toast('El teléfono sigue sin internet real.', 'err');
+    }
+    doSync();
+    if (screen === 'home' || screen === 'hist') render(); else top();
+  }
+  function doSync() {
+    const n = T.sync();
+    if (n) T.toast(`${n} registro(s) sincronizado(s) con la nube`, 'ok');
+    return n;
+  }
+
+  /* ---------- Render principal ---------- */
+  function render() {
+    top();
+    const v = $('#view');
+    if (!me) return renderLogin(v);
+    const db = T.effectiveDb();
+    lastTotal = balTotal(db);
+    if (needsHSE(db)) { if (screen !== 'hse') { screen = 'hse'; Hs = null; } return renderHSE(v, db); }
+    if (screen === 'hse' || screen === 'success') screen = 'home';
+    ({ home: renderHome, fuel: renderFuel, exp: renderExp, hist: renderHist })[screen](v, db);
+    if (screen !== shown) window.scrollTo(0, 0);
+    shown = screen;
+  }
+  let shown = null;
+
+  /* ---------- Login ---------- */
+  function renderLogin(v) {
+    const users = T.load().users.filter(u => u.role === 'chofer');
+    v.innerHTML = `
+      <div class="login-wrap">
+        <div><div class="m-title">Inicio de turno</div><div class="m-sub">Ingresa con el usuario asignado por administración.</div></div>
+        <div class="card" style="padding:18px">
+          <div class="field"><label>Usuario</label><input class="input" id="lu" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
+          <div class="field"><label>Contraseña</label><input class="input" id="lp" type="password" autocomplete="current-password"></div>
+          <div id="lerr" class="alert-box hidden" style="margin-bottom:12px"></div>
+          <button class="btn btn-primary btn-block" id="lgo">${ic('lock', 18)} Entrar</button>
+        </div>
+        <div>
+          <div class="section-label" style="margin-bottom:10px">Usuarios de demostración</div>
+          <div class="demo-users">${users.map(u => `<button class="chip" data-fill="${u.user}">${esc(u.name)}</button>`).join('')}</div>
+          <p class="hint" style="margin-top:8px">Contraseña: 1234. No hay registro público: los usuarios los crea la oficina.</p>
+        </div>
+      </div>`;
+    v.querySelectorAll('[data-fill]').forEach(b => b.onclick = () => { $('#lu').value = b.dataset.fill; $('#lp').value = '1234'; });
+    const go = () => {
+      const u = T.load().users.find(x => x.user === $('#lu').value.trim().toLowerCase());
+      const err = m => { $('#lerr').classList.remove('hidden'); $('#lerr').innerHTML = ic('alert', 18) + `<span>${m}</span>`; };
+      if (!u || u.pass !== $('#lp').value) return err('Usuario o contraseña incorrectos.');
+      if (u.role !== 'chofer') return err('Este usuario es de supervisor. Ingresa por el Panel Web.');
+      sessionStorage.setItem(SESS, u.id); me = u; screen = 'home'; doSync(); render();
+    };
+    $('#lgo').onclick = go;
+    $('#lp').onkeydown = e => { if (e.key === 'Enter') go(); };
+  }
+
+  /* ---------- Checklist HSE ---------- */
+  function renderHSE(v, db) {
+    if (!Hs) Hs = { unitId: lastOf(db, 'unitId') || db.units[0].id, ans: {}, obs: {} };
+    v.innerHTML = `
+      <div><div class="m-title">Checklist pre-operacional</div><div class="m-sub">Obligatorio al iniciar el turno.</div></div>
+      <div class="queue-note">${ic('lock', 18)} Combustible y viáticos quedan bloqueados hasta firmar.</div>
+      <div class="field" style="margin:0"><label>Unidad asignada</label>
+        <select class="select" id="hu">${db.units.map(u => `<option value="${u.id}" ${u.id === Hs.unitId ? 'selected' : ''}>${esc(u.name)} · ${esc(u.plate)}</option>`).join('')}</select></div>
+      ${T.HSE_ITEMS.map(it => `
+        <div class="card check-item">
+          <h4>${it.t}</h4><p>${it.d}</p>
+          <div class="seg"><button class="ok ${Hs.ans[it.id] === 'ok' ? 'on' : ''}" data-a="${it.id}" data-v="ok">${ic('check', 16)} Conforme</button><button class="bad ${Hs.ans[it.id] === 'falla' ? 'on' : ''}" data-a="${it.id}" data-v="falla">${ic('x', 16)} Falla</button></div>
+          <textarea class="input ${Hs.ans[it.id] === 'falla' ? '' : 'hidden'}" style="margin-top:10px" data-o="${it.id}" placeholder="Describe la falla">${esc(Hs.obs[it.id] || '')}</textarea>
+        </div>`).join('')}
+      <div class="card" style="padding:14px">
+        <h4 style="color:var(--head);margin-bottom:8px">Firma del trabajador</h4>
+        <div class="sig-wrap"><canvas id="sig"></canvas><div class="ph" id="sigph">Firme aquí con el dedo</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><span class="hint">${esc(me.name)} · ${T.fmtDate(Date.now())}</span><button class="btn btn-outline btn-sm" id="sigclr">Borrar firma</button></div>
+      </div>
+      <button class="btn btn-primary btn-block" id="hgo">${ic('shield', 18)} Firmar e iniciar turno</button>`;
+    $('#hu').onchange = e => Hs.unitId = e.target.value;
+    sig = setupSig($('#sig'), () => $('#sigph').classList.add('hidden'));
+    $('#sigclr').onclick = () => { sig.clear(); $('#sigph').classList.remove('hidden'); };
+    $('#hgo').onclick = submitHSE;
+  }
+  function setupSig(c, onDraw) {
+    const dpr = window.devicePixelRatio || 1;
+    const r = c.getBoundingClientRect();
+    c.width = r.width * dpr; c.height = r.height * dpr;
+    const x = c.getContext('2d'); x.scale(dpr, dpr);
+    x.strokeStyle = '#002855'; x.lineWidth = 2.6; x.lineCap = 'round'; x.lineJoin = 'round';
+    let down = false, last = null, len = 0;
+    const pos = e => { const b = c.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+    c.onpointerdown = e => { down = true; last = pos(e); c.setPointerCapture(e.pointerId); onDraw(); };
+    c.onpointermove = e => { if (!down) return; const p = pos(e); x.beginPath(); x.moveTo(last.x, last.y); x.lineTo(p.x, p.y); x.stroke(); len += Math.hypot(p.x - last.x, p.y - last.y); last = p; };
+    c.onpointerup = c.onpointercancel = () => { down = false; };
+    return {
+      isEmpty: () => len < 40,
+      clear: () => { x.clearRect(0, 0, c.width, c.height); len = 0; },
+      data: () => { const o = document.createElement('canvas'); o.width = 520; o.height = 180; const ox = o.getContext('2d'); ox.fillStyle = '#fff'; ox.fillRect(0, 0, 520, 180); ox.drawImage(c, 0, 0, 520, 180); return o.toDataURL('image/png'); }
+    };
+  }
+  async function submitHSE() {
+    if (busy) return;
+    const missing = T.HSE_ITEMS.filter(it => !Hs.ans[it.id]);
+    if (missing.length) return T.toast('Responde todos los puntos del checklist', 'err');
+    if (sig.isEmpty()) return T.toast('Falta la firma del trabajador', 'err');
+    const fails = T.HSE_ITEMS.filter(it => Hs.ans[it.id] === 'falla');
+    if (fails.some(it => !(Hs.obs[it.id] || '').trim())) return T.toast('Describe cada falla marcada', 'err');
+    busy = true;
+    const db = T.effectiveDb();
+    const g = await T.getGPS(db.patio);
+    const rec = { type: 'hse', status: 'firmado', driverId: me.id, unitId: Hs.unitId, ts: Date.now(), lat: g.lat, lng: g.lng, gpsSim: g.sim, checks: { ...Hs.ans }, obs: { ...Hs.obs }, fails: fails.map(f => f.t), signature: sig.data() };
+    try { T.submit(rec); } catch (e) { busy = false; return T.toast('Memoria de la demo llena. Restablece la demo desde el panel.', 'err'); }
+    busy = false; Hs = null; screen = 'home';
+    T.toast(fails.length ? 'Turno iniciado. El supervisor fue notificado de las fallas.' : 'Checklist firmado. Turno iniciado.', fails.length ? '' : 'ok');
+    render();
+  }
+
+  /* ---------- Inicio ---------- */
+  function renderHome(v, db) {
+    const b = db.balances[me.id] || { usd: { comb: 0, viat: 0 }, ves: { comb: 0, viat: 0 } };
+    const sh = db.shifts[me.id], u = db.units.find(x => x.id === sh.unitId);
+    const q = T.getQueue().filter(r => r.driverId === me.id).length;
+    v.innerHTML = `
+      <div><div class="m-title">Hola, ${esc(me.name.split(' ')[0])}</div>
+        <div class="m-sub" style="display:flex;gap:6px;align-items:center">${ic('shield', 14)} Turno desde ${T.fmtTime(sh.ts)} · ${esc(u ? u.name : '')}</div></div>
+      ${q ? `<div class="queue-note">${ic('cloud', 18)} ${q} registro(s) guardado(s) en el teléfono. Se enviarán solos al volver la señal.</div>` : ''}
+      <div class="section-label">Mi billetera</div>
+      <div class="bal-grid">
+        <div class="card bal"><div class="cur">Dólares</div><div class="amt">${T.fmtUSD(b.usd.comb + b.usd.viat)}</div>
+          <div class="row"><span>Combustible</span><b>${T.fmtUSD(b.usd.comb)}</b></div><div class="row"><span>Viáticos</span><b>${T.fmtUSD(b.usd.viat)}</b></div></div>
+        <div class="card bal"><div class="cur">Bolívares</div><div class="amt">${T.fmtVES(b.ves.comb + b.ves.viat)}</div>
+          <div class="row"><span>Combustible</span><b>${T.fmtVES(b.ves.comb)}</b></div><div class="row"><span>Viáticos</span><b>${T.fmtVES(b.ves.viat)}</b></div></div>
+      </div>
+      <div class="section-label">Registrar</div>
+      <div class="actions">
+        <button class="action primary" data-go="fuel"><span class="ic">${ic('fuel', 22)}</span><span>Cargar combustible<small>Gasolina o gasoil · fotos en vivo</small></span></button>
+        <button class="action" data-go="exp"><span class="ic">${ic('receipt', 22)}</span><span>Registrar gasto<small>Comida, peaje, cauchera, reparación</small></span></button>
+        <button class="action" data-go="hist"><span class="ic">${ic('list', 22)}</span><span>Mis registros<small>Estado de aprobación</small></span></button>
+        <button class="action" data-close="1"><span class="ic">${ic('lock', 22)}</span><span>Cerrar guardia<small>Cuadre de caja y vuelto a reintegrar</small></span></button>
+      </div>
+      <div class="gps-row"><span style="display:flex;gap:5px;align-items:center">${ic('pin', 14)} Ubicación</span>
+        <div class="seg"><button data-gps="0" class="${!T.useRealGPS() ? 'on' : ''}">Simulada</button><button data-gps="1" class="${T.useRealGPS() ? 'on' : ''}">GPS real</button></div></div>
+      <p class="hint">Demo: "Simulada" ubica los registros en el campo (Anzoátegui). "GPS real" usa la ubicación de este dispositivo.</p>`;
+  }
+
+  /* ---------- Combustible ---------- */
+  function newFuel(db) {
+    return { unitId: db.shifts[me.id].unitId, projectId: lastOf(db, 'projectId') || db.projects[0].id, dispatch: 'externa', stationId: db.stations[0].id, currency: 'usd', method: 'efectivo', amount: '', reading: '', liters: '', photos: {}, lastAttempt: null };
+  }
+  const fuelFallback = db => F.dispatch === 'externa' ? db.stations.find(s => s.id === F.stationId) : db.patio;
+  function fuelCheck(db) {
+    const u = db.units.find(x => x.id === F.unitId);
+    const r = num(F.reading), l = num(F.liters), a = num(F.amount);
+    const fraud = [], other = [];
+    if (!isNaN(l) && l > u.tank) fraud.push(`${T.fmtNum(l, 1)} L supera la capacidad del tanque de ${u.name} (${u.tank} L).`);
+    if (!isNaN(r) && r <= u.last) fraud.push(`${u.kind === 'km' ? 'El kilometraje' : 'El horómetro'} (${fmtRead(u.kind, r)}) debe ser mayor a la última lectura (${fmtRead(u.kind, u.last)}).`);
+    if (F.dispatch === 'externa' && !isNaN(a)) {
+      const bal = db.balances[me.id][F.currency].comb;
+      if (a > bal) other.push(`El monto supera tu saldo de combustible en ${F.currency === 'usd' ? 'dólares' : 'bolívares'} (${T.fmtMoney(F.currency, bal)}).`);
+    }
+    return { u, r, l, a, fraud, other };
+  }
+  function showFuelAlert(db) {
+    const c = fuelCheck(db), all = [...c.fraud, ...c.other], box = $('#fAlert');
+    if (!box) return c;
+    box.innerHTML = all.length ? `<div class="alert-box">${ic('alert', 18)}<div>${all.map(esc).join('<br>')}</div></div>` : '';
+    $('#fl') && $('#fl').classList.toggle('bad', c.fraud.some(m => m.includes(' L supera')));
+    $('#fr') && $('#fr').classList.toggle('bad', c.fraud.some(m => m.includes('debe ser mayor')));
+    $('#fa') && $('#fa').classList.toggle('bad', c.other.length > 0);
+    return c;
+  }
+  function photoBtn(slot, title, sub, p) {
+    return `<button class="photo-btn ${p ? 'done' : ''}" data-photo="${slot}">
+      ${p ? `<img src="${T.photoSrc(p.src)}" alt="">` : `<span class="ph-ic">${ic('camera', 26)}</span>`}
+      <span>${title}<small>${p ? `Tomada ${T.fmtTime(p.ts)} · GPS ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}${p.sim ? ' (simulado)' : ''} · tocar para repetir` : sub}</small></span></button>`;
+  }
+  function renderFuel(v, db) {
+    if (!F) F = newFuel(db);
+    const u = db.units.find(x => x.id === F.unitId), ext = F.dispatch === 'externa', isKm = u.kind === 'km';
+    const bal = db.balances[me.id];
+    v.innerHTML = `
+      <button class="back" data-go="home">${ic('back', 18)} Inicio</button>
+      <div><div class="m-title">Cargar combustible</div><div class="m-sub">Todos los campos y las dos fotos son obligatorios.</div></div>
+      <div>
+      <div class="field"><label>Unidad</label><select class="select" id="fu">${db.units.map(x => `<option value="${x.id}" ${x.id === F.unitId ? 'selected' : ''}>${esc(x.name)} · ${esc(x.plate)}</option>`).join('')}</select></div>
+      <div class="field"><label>Centro de costo / Proyecto / Taladro</label><select class="select" id="fp">${db.projects.map(p => `<option value="${p.id}" ${p.id === F.projectId ? 'selected' : ''}>${esc(p.name)} · ${esc(p.area)}</option>`).join('')}</select></div>
+      <div class="field"><label>Tipo de despacho</label><div class="seg">
+        <button data-k="dispatch" data-v="externa" class="${ext ? 'on' : ''}">Estación externa</button>
+        <button data-k="dispatch" data-v="interna" class="${!ext ? 'on' : ''}">Tanque de patio</button></div></div>
+      ${ext ? `
+        <div class="field"><label>Estación de servicio</label><select class="select" id="fs">${db.stations.map(s => `<option value="${s.id}" ${s.id === F.stationId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>Moneda</label><div class="seg">
+          <button data-k="currency" data-v="usd" class="${F.currency === 'usd' ? 'on' : ''}">$ Dólares</button>
+          <button data-k="currency" data-v="ves" class="${F.currency === 'ves' ? 'on' : ''}">Bs. Bolívares</button></div></div>
+        <div class="field"><label>Método de pago</label><div class="seg">
+          <button data-k="method" data-v="efectivo" class="${F.method === 'efectivo' ? 'on' : ''}">Efectivo</button>
+          <button data-k="method" data-v="pago_movil" class="${F.method === 'pago_movil' ? 'on' : ''}">Pago Móvil</button></div></div>
+        <div class="field"><label>Monto pagado</label><input class="input" id="fa" inputmode="decimal" placeholder="0,00" value="${esc(F.amount)}">
+          <span class="hint">Saldo para combustible: ${T.fmtMoney(F.currency, bal[F.currency].comb)}</span></div>` : `
+        <div class="queue-note" style="margin-bottom:14px">${ic('droplet', 18)} Despacho propio de la empresa: no descuenta de tu saldo.</div>`}
+      <div class="field"><label>${isKm ? 'Kilometraje actual (odómetro)' : 'Horas de motor (horómetro)'}</label>
+        <input class="input" id="fr" inputmode="decimal" placeholder="${isKm ? 'Ej. ' + (u.last + 350) : 'Ej. ' + (u.last + 8)}" value="${esc(F.reading)}">
+        <span class="hint">Última lectura registrada: ${fmtRead(u.kind, u.last)}</span></div>
+      <div class="field"><label>Litros despachados</label>
+        <input class="input" id="fl" inputmode="decimal" placeholder="0" value="${esc(F.liters)}">
+        <span class="hint">Capacidad del tanque: ${u.tank} L</span></div>
+      </div>
+      <div id="fAlert"></div>
+      <div class="section-label">Fotos en vivo · no se permite galería</div>
+      ${photoBtn('tablero', '1. Tomar foto del tablero', isKm ? 'Odómetro visible y legible' : 'Horómetro visible y legible', F.photos.tablero)}
+      ${photoBtn('surtidor', '2. Tomar foto del surtidor / factura', ext ? 'Litros y monto visibles' : 'Contador del tanque de patio', F.photos.surtidor)}
+      <button class="btn btn-primary btn-block" id="fgo">${ic('cloud', 18)} Enviar registro</button>
+      <p class="hint" style="text-align:center">${T.isOnline() ? 'Llega al panel del supervisor al instante.' : 'Sin señal: se guarda en el teléfono y se envía solo.'}</p>`;
+    $('#fu').onchange = e => { F.unitId = e.target.value; F.photos = {}; render(); };
+    $('#fp').onchange = e => F.projectId = e.target.value;
+    if ($('#fs')) $('#fs').onchange = e => F.stationId = e.target.value;
+    $('#fgo').onclick = submitFuel;
+    showFuelAlert(db);
+  }
+  async function submitFuel() {
+    if (busy) return;
+    const db = T.effectiveDb(), c = showFuelAlert(db), ext = F.dispatch === 'externa';
+    if (c.fraud.length) {
+      if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+      const key = `${F.unitId}|${c.r}|${c.l}`;
+      if (F.lastAttempt !== key) {
+        F.lastAttempt = key;
+        const g = await T.getGPS(fuelFallback(db));
+        try { T.submit({ type: 'intento', status: 'pendiente', driverId: me.id, unitId: F.unitId, projectId: F.projectId, ts: Date.now(), lat: g.lat, lng: g.lng, gpsSim: g.sim, liters: isNaN(c.l) ? null : c.l, reading: isNaN(c.r) ? null : c.r, reason: 'Intento bloqueado: ' + c.fraud.join(' ') }); } catch (e) { }
+        top();
+      }
+      $('#fAlert').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return T.toast('Envío bloqueado. El intento quedó registrado para el supervisor.', 'err', 4200);
+    }
+    const missing = [];
+    if (isNaN(c.r)) missing.push(c.u.kind === 'km' ? 'kilometraje' : 'horómetro');
+    if (isNaN(c.l) || c.l <= 0) missing.push('litros');
+    if (ext && (isNaN(c.a) || c.a <= 0)) missing.push('monto');
+    if (missing.length) return T.toast('Falta: ' + missing.join(', '), 'err');
+    if (c.other.length) return T.toast(c.other[0], 'err');
+    if (!F.photos.tablero || !F.photos.surtidor) return T.toast('Faltan las fotos obligatorias', 'err');
+    const at = F.photos.surtidor;
+    const rec = {
+      type: 'fuel', status: 'pendiente', driverId: me.id, unitId: F.unitId, projectId: F.projectId, ts: Date.now(),
+      lat: at.lat, lng: at.lng, gpsSim: at.sim, dispatch: F.dispatch, stationId: ext ? F.stationId : null,
+      currency: ext ? F.currency : 'usd', method: ext ? F.method : '', amount: ext ? c.a : 0, reading: c.r, liters: c.l,
+      photos: { tablero: F.photos.tablero.src, surtidor: F.photos.surtidor.src }
+    };
+    let res;
+    try { res = T.submit(rec); } catch (e) { return T.toast('Memoria de la demo llena. Restablece la demo desde el panel.', 'err'); }
+    F = null; showSuccess(res, 'Combustible registrado');
+  }
+
+  /* ---------- Gastos / viáticos ---------- */
+  function newExp(db) { return { category: 'Comida', currency: 'usd', method: 'efectivo', amount: '', reason: '', projectId: lastOf(db, 'projectId') || db.projects[0].id, photo: null }; }
+  function renderExp(v, db) {
+    if (!E) E = newExp(db);
+    const bal = db.balances[me.id][E.currency].viat;
+    v.innerHTML = `
+      <button class="back" data-go="home">${ic('back', 18)} Inicio</button>
+      <div><div class="m-title">Registrar gasto</div><div class="m-sub">Se descuenta de tu saldo de viáticos.</div></div>
+      <div>
+      <div class="field"><label>Tipo de gasto</label><div class="chips">${CATS.map(c => `<button class="chip ${E.category === c ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('')}</div></div>
+      <div class="field"><label>Moneda</label><div class="seg">
+        <button data-k="currency" data-v="usd" class="${E.currency === 'usd' ? 'on' : ''}">$ Dólares</button>
+        <button data-k="currency" data-v="ves" class="${E.currency === 'ves' ? 'on' : ''}">Bs. Bolívares</button></div></div>
+      <div class="field"><label>Método</label><div class="seg">
+        <button data-k="method" data-v="efectivo" class="${E.method === 'efectivo' ? 'on' : ''}">Efectivo</button>
+        <button data-k="method" data-v="pago_movil" class="${E.method === 'pago_movil' ? 'on' : ''}">Pago Móvil / Transf.</button></div></div>
+      <div class="field"><label>Monto</label><input class="input" id="ea" inputmode="decimal" placeholder="0,00" value="${esc(E.amount)}">
+        <span class="hint" id="eah"></span></div>
+      <div class="field"><label>Motivo</label><input class="input" id="er" placeholder="Ej. almuerzo de la cuadrilla" value="${esc(E.reason)}"></div>
+      <div class="field"><label>Centro de costo / Proyecto</label><select class="select" id="ep">${db.projects.map(p => `<option value="${p.id}" ${p.id === E.projectId ? 'selected' : ''}>${esc(p.name)} · ${esc(p.area)}</option>`).join('')}</select></div>
+      </div>
+      <div id="eAlert"></div>
+      ${photoBtn('recibo', 'Tomar foto del recibo', 'Factura o nota de entrega legible', E.photo)}
+      <button class="btn btn-primary btn-block" id="ego">${ic('cloud', 18)} Guardar gasto</button>`;
+    $('#ep').onchange = e => E.projectId = e.target.value;
+    $('#ego').onclick = submitExp;
+    expHint(db, bal);
+  }
+  function expHint(db, bal) {
+    if (bal == null) bal = db.balances[me.id][E.currency].viat;
+    const a = num(E.amount), h = $('#eah'); if (!h) return;
+    const after = isNaN(a) ? bal : bal - a;
+    h.innerHTML = `Disponible en viáticos: <b>${T.fmtMoney(E.currency, bal)}</b>${isNaN(a) ? '' : ` · Quedará: <b style="color:${after < 0 ? 'var(--red)' : 'inherit'}">${T.fmtMoney(E.currency, after)}</b>`}`;
+    $('#ea').classList.toggle('bad', after < 0);
+    $('#eAlert').innerHTML = after < 0 ? `<div class="alert-box">${ic('alert', 18)}<div>El monto supera tu saldo de viáticos. Solicita una recarga a la oficina.</div></div>` : '';
+  }
+  async function submitExp() {
+    if (busy) return;
+    const db = T.effectiveDb(), a = num(E.amount), bal = db.balances[me.id][E.currency].viat;
+    if (isNaN(a) || a <= 0) return T.toast('Indica el monto', 'err');
+    if (!E.reason.trim()) return T.toast('Indica el motivo del gasto', 'err');
+    if (a > bal) return T.toast('Saldo de viáticos insuficiente', 'err');
+    if (!E.photo) return T.toast('Falta la foto del recibo', 'err');
+    const rec = { type: 'expense', status: 'pendiente', driverId: me.id, projectId: E.projectId, ts: Date.now(), lat: E.photo.lat, lng: E.photo.lng, gpsSim: E.photo.sim, category: E.category, currency: E.currency, method: E.method, amount: a, reason: E.reason.trim(), photo: E.photo.src };
+    let res;
+    try { res = T.submit(rec); } catch (e) { return T.toast('Memoria de la demo llena. Restablece la demo desde el panel.', 'err'); }
+    E = null; showSuccess(res, 'Gasto registrado', db.balances[me.id][rec.currency].viat - a, rec.currency);
+  }
+
+  /* ---------- Fotos (cámara en vivo) ---------- */
+  let camCb = null;
+  $('#cam').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f && camCb) camCb(f); camCb = null; });
+  async function takePhoto(slot) {
+    const db = T.effectiveDb();
+    let label, spec, fb, set;
+    if (screen === 'fuel') {
+      const u = db.units.find(x => x.id === F.unitId), r = num(F.reading), l = num(F.liters), a = num(F.amount);
+      fb = fuelFallback(db);
+      if (slot === 'tablero') { label = (u.kind === 'km' ? 'Odómetro · ' : 'Horómetro · ') + u.name; spec = { demo: 'tablero', kind: u.kind, value: isNaN(r) ? '------' : fmtRead(u.kind, r) }; }
+      else { label = F.dispatch === 'externa' ? 'Surtidor / Factura' : 'Surtidor · Tanque patio'; spec = { demo: 'surtidor', liters: isNaN(l) ? 0 : l, amount: F.dispatch === 'externa' ? (isNaN(a) ? '' : T.fmtMoney(F.currency, a)) : 'Despacho interno' }; }
+      set = p => { F.photos[slot] = p; render(); };
+    } else {
+      const a = num(E.amount);
+      fb = db.projects.find(p => p.id === E.projectId);
+      label = 'Recibo · ' + E.category; spec = { demo: 'recibo', title: E.category, amount: isNaN(a) ? '' : T.fmtMoney(E.currency, a) };
+      set = p => { E.photo = p; render(); };
+    }
+    if (isMobile()) {
+      camCb = async f => {
+        if (Date.now() - f.lastModified > 10 * 60e3) return T.toast('Foto rechazada: debe tomarse en este momento con la cámara.', 'err', 4500);
+        T.toast('Procesando foto y ubicación…', '', 1800);
+        const g = await T.getGPS(fb), ts = Date.now();
+        try { const src = await T.stampFile(f, { label, ts, lat: g.lat, lng: g.lng }); set({ src, lat: g.lat, lng: g.lng, sim: g.sim, ts }); }
+        catch (e) { T.toast('No se pudo procesar la foto', 'err'); }
+      };
+      $('#cam').click();
+    } else {
+      const g = await T.getGPS(fb), ts = Date.now();
+      set({ src: Object.assign(spec, { label, ts, lat: g.lat, lng: g.lng }), lat: g.lat, lng: g.lng, sim: g.sim, ts });
+      T.toast('En computadora se usa una foto simulada. En el teléfono se abre la cámara.', '', 3800);
+    }
+  }
+
+  /* ---------- Historial ---------- */
+  function renderHist(v, db) {
+    const qids = new Set(T.getQueue().map(r => r.id));
+    const list = db.records.filter(r => r.driverId === me.id).sort((a, b) => b.ts - a.ts).slice(0, 40);
+    v.innerHTML = `
+      <button class="back" data-go="home">${ic('back', 18)} Inicio</button>
+      <div><div class="m-title">Mis registros</div><div class="m-sub">Últimos movimientos y su estado.</div></div>
+      ${list.length ? list.map(r => {
+        const d = T.describe(db, r);
+        return `<div class="card hist-item"><div><h5>${T.TYPE[r.type]}</h5><p>${esc(d.detail)}</p><p>${T.dayKey(r.ts) === T.dayKey(Date.now()) ? 'Hoy' : T.fmtDate(r.ts)} · ${T.fmtTime(r.ts)}</p></div>
+          <div class="r"><b class="num" style="color:var(--head)">${d.amount && d.amount !== '—' ? d.amount : ''}</b>${qids.has(r.id) ? `<span class="badge b-amber">${ic('cloud', 12)} En el teléfono</span>` : T.statusBadge(r)}</div></div>`;
+      }).join('') : '<div class="card empty">Sin registros todavía.</div>'}`;
+  }
+
+  /* ---------- Cierre de guardia ---------- */
+  function closeShift() {
+    const db = T.effectiveDb(), b = db.balances[me.id];
+    const o = document.createElement('div'); o.className = 'overlay';
+    o.innerHTML = `<div class="card modal">
+      <h3>Cerrar guardia</h3><p class="muted" style="margin-bottom:14px">Cuadre de caja del turno. El saldo restante es el vuelto que debes reintegrar.</p>
+      <div class="kv" style="padding:0 0 14px">
+        <div><span>Combustible $</span><b class="num">${T.fmtUSD(b.usd.comb)}</b></div><div><span>Combustible Bs.</span><b class="num">${T.fmtVES(b.ves.comb)}</b></div>
+        <div><span>Viáticos $</span><b class="num">${T.fmtUSD(b.usd.viat)}</b></div><div><span>Viáticos Bs.</span><b class="num">${T.fmtVES(b.ves.viat)}</b></div>
+      </div>
+      <div class="queue-note" style="margin-bottom:16px;flex-direction:column;align-items:flex-start;gap:2px"><span>Debes reintegrar a caja:</span><span style="font-size:20px;font-weight:800">${T.fmtUSD(b.usd.comb + b.usd.viat)} · ${T.fmtVES(b.ves.comb + b.ves.viat)}</span></div>
+      <div style="display:flex;gap:10px"><button class="btn btn-outline" style="flex:1" id="cx">Cancelar</button><button class="btn btn-primary" style="flex:1" id="cok">Confirmar cierre</button></div></div>`;
+    document.body.appendChild(o);
+    o.querySelector('#cx').onclick = () => o.remove();
+    o.querySelector('#cok').onclick = async () => {
+      o.remove();
+      const g = await T.getGPS(db.patio);
+      let res; try { res = T.submit({ type: 'cierre', status: 'cerrado', driverId: me.id, unitId: db.shifts[me.id].unitId, ts: Date.now(), lat: g.lat, lng: g.lng, gpsSim: g.sim }); } catch (e) { return; }
+      showSuccess(res, 'Guardia cerrada');
+    };
+  }
+
+  function showSuccess(res, title, after, cur) {
+    top();
+    const q = res === 'queued';
+    screen = 'success';
+    $('#view').innerHTML = `<div class="card success">
+      <div class="big ${q ? 'warn' : ''}">${ic(q ? 'cloud' : 'check', 38)}</div>
+      <div class="m-title">${title}</div>
+      <p class="muted">${q ? 'Sin señal: quedó guardado en el teléfono con fecha, hora y GPS. Se enviará solo al recuperar la conexión.' : 'Enviado. El supervisor ya lo ve en el panel.'}</p>
+      ${after != null ? `<p>Saldo de viáticos restante: <b>${T.fmtMoney(cur, after)}</b></p>` : ''}
+      <button class="btn btn-primary btn-block" id="okgo">Volver al inicio</button></div>`;
+    $('#okgo').onclick = () => { screen = 'home'; render(); };
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- Eventos delegados ---------- */
+  $('#view').addEventListener('click', async e => {
+    const t = e.target.closest('[data-go],[data-k],[data-photo],[data-cat],[data-gps],[data-a],[data-close]');
+    if (!t) return;
+    if (t.dataset.go) { screen = t.dataset.go; if (screen === 'fuel') F = null; if (screen === 'exp') E = null; return render(); }
+    if (t.dataset.close) return closeShift();
+    if (t.dataset.k) { const S = screen === 'fuel' ? F : E; S[t.dataset.k] = t.dataset.v; if (screen === 'fuel' && t.dataset.k === 'dispatch') delete F.photos.surtidor; return render(); }
+    if (t.dataset.cat) { E.category = t.dataset.cat; return render(); }
+    if (t.dataset.photo) return takePhoto(t.dataset.photo);
+    if (t.dataset.gps) {
+      T.setRealGPS(t.dataset.gps === '1');
+      if (t.dataset.gps === '1') { const g = await T.getGPS({ lat: 9.43, lng: -64.46 }); T.toast(g.sim ? 'No se obtuvo permiso de ubicación: se usará la simulada.' : `GPS real activo (±${g.acc} m)`, g.sim ? 'err' : 'ok'); if (g.sim) T.setRealGPS(false); }
+      return render();
+    }
+    if (t.dataset.a) {
+      Hs.ans[t.dataset.a] = t.dataset.v;
+      const card = t.closest('.check-item');
+      card.querySelectorAll('[data-a]').forEach(b => b.classList.toggle('on', b.dataset.v === t.dataset.v));
+      card.querySelector('textarea').classList.toggle('hidden', t.dataset.v !== 'falla');
+    }
+  });
+  $('#view').addEventListener('input', e => {
+    const id = e.target.id;
+    if (screen === 'fuel' && F) {
+      if (id === 'fa') F.amount = e.target.value;
+      if (id === 'fr') F.reading = e.target.value;
+      if (id === 'fl') F.liters = e.target.value;
+      showFuelAlert(T.effectiveDb());
+    }
+    if (screen === 'exp' && E) {
+      if (id === 'ea') { E.amount = e.target.value; expHint(T.effectiveDb()); }
+      if (id === 'er') E.reason = e.target.value;
+    }
+    if (screen === 'hse' && Hs && e.target.dataset.o) Hs.obs[e.target.dataset.o] = e.target.value;
+  });
+
+  /* ---------- Tiempo real / red ---------- */
+  window.addEventListener('storage', e => {
+    if (!me || (e.key !== T.KEY && e.key !== T.QKEY && e.key !== 'tmg_net_off')) return;
+    const db = T.effectiveDb(), tot = balTotal(db);
+    if (lastTotal != null && tot > lastTotal + 0.001) T.toast('La oficina recargó tu saldo', 'ok');
+    lastTotal = tot;
+    if (screen === 'home' || screen === 'hist') render(); else top();
+  });
+  window.addEventListener('online', () => { doSync(); render(); });
+  window.addEventListener('offline', () => top());
+  setInterval(() => { if (me && T.getQueue().length && T.isOnline()) { doSync(); if (screen === 'home' || screen === 'hist') render(); else top(); } }, 5000);
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
+
+  me = loadMe();
+  if (me) doSync();
+  render();
+})();

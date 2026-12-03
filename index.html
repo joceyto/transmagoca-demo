@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TRANSMAGOCA · Control de flota, combustible, viáticos y HSE</title>
+<link rel="icon" href="icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<script src="shared.js"></script>
+<script>TMG.applyTheme()</script>
+<style>
+  .hero{background:linear-gradient(160deg,#002855 0%,#003A75 60%,#07172B 100%);color:#fff;padding:28px 24px 90px}
+  .hero .in{max-width:1080px;margin:0 auto}
+  .hero nav{display:flex;justify-content:space-between;align-items:center;margin-bottom:56px}
+  .hero h1{font-size:clamp(28px,4.4vw,46px);line-height:1.08;letter-spacing:-.025em;max-width:760px}
+  .hero h1 span{color:#FFB81C}
+  .hero p{margin-top:14px;font-size:17px;color:#C9D7E8;max-width:620px}
+  .wrap{max-width:1080px;margin:-56px auto 40px;padding:0 24px;display:grid;gap:18px}
+  .cards{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:18px}
+  .go{padding:24px;display:flex;flex-direction:column;gap:10px;text-decoration:none;color:inherit;transition:transform .15s}
+  .go:hover{transform:translateY(-3px)}
+  .go .ico{width:48px;height:48px;border-radius:12px;display:grid;place-items:center;background:var(--soft);color:var(--head)}
+  .go.main .ico{background:#FFB81C;color:#002855}
+  .go h3{font-size:18px;color:var(--head)}
+  .go p{color:var(--muted);font-size:14px;flex:1}
+  .go .cta{font-weight:700;color:var(--head);display:flex;gap:6px;align-items:center}
+  .creds{padding:20px 24px;display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+  .creds div span{display:block;font-size:12px;color:var(--muted);font-weight:600}
+  .creds code{font-family:inherit;font-weight:700;color:var(--head)}
+  .note{font-size:13px;color:var(--muted);text-align:center;padding:6px 0 10px}
+  @media(max-width:860px){.cards{grid-template-columns:1fr}.creds{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<section class="hero"><div class="in">
+  <nav><div class="brand"><div class="mark">T</div><div>TRANSMAGOCA<small>Demostración</small></div></div>
+    <button class="icon-btn" data-theme-icon onclick="TMG.toggleTheme()" title="Modo día / noche"></button></nav>
+  <h1>Control de flota, combustible, viáticos y <span>seguridad HSE</span> en tiempo real</h1>
+  <p>Una app para el personal de campo y un panel para la oficina, conectados a la misma base de datos.</p>
+</div></section>
+<main class="wrap">
+  <div class="cards">
+    <a class="card go main" href="demo.html"><div class="ico" id="i1"></div><h3>Demo en vivo, lado a lado</h3><p>El teléfono del chofer y el panel del supervisor en la misma pantalla. Lo que se registra en campo aparece al instante en la oficina.</p><span class="cta">Abrir demo →</span></a>
+    <a class="card go" href="chofer.html"><div class="ico" id="i2"></div><h3>App del chofer</h3><p>Checklist HSE con firma, combustible con candados antifraude, viáticos en $ y Bs., modo sin señal.</p><span class="cta">Abrir app →</span></a>
+    <a class="card go" href="panel.html"><div class="ico" id="i3"></div><h3>Panel del supervisor</h3><p>Métricas del día, alertas en rojo, fotos y mapa de cada registro, saldos, flota y reportes.</p><span class="cta">Abrir panel →</span></a>
+  </div>
+  <div class="card creds">
+    <div><span>Chofer</span><code>jperez</code> · <code>1234</code></div>
+    <div><span>Chofer</span><code>lrodriguez</code> · <code>1234</code></div>
+    <div><span>Operador</span><code>cmarcano</code> · <code>1234</code></div>
+    <div><span>Supervisora</span><code>admin</code> · <code>admin</code></div>
+  </div>
+  <p class="note">Prototipo de demostración con datos de ejemplo. En el teléfono, la app se puede instalar en la pantalla de inicio.</p>
+</main>
+<script>
+  document.getElementById('i1').innerHTML = TMG.icon('activity', 24);
+  document.getElementById('i2').innerHTML = TMG.icon('fuel', 24);
+  document.getElementById('i3').innerHTML = TMG.icon('file', 24);
+  TMG.applyTheme();
+</script>
+</body>
+</html>
