@@ -14,6 +14,9 @@
     else if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
     return Number(s);
   }
+  const METHODS = { ves: [['pago_movil', 'Pago Móvil / Transf.'], ['efectivo', 'Efectivo']], usd: [['efectivo', 'Efectivo'], ['otro', 'Otro']] };
+  const methodSeg = S => `<div class="seg">${METHODS[S.currency].map(([v, t]) => `<button data-k="method" data-v="${v}" class="${S.method === v ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+  const curSeg = S => `<div class="seg"><button data-k="currency" data-v="ves" class="${S.currency === 'ves' ? 'on' : ''}">Bs. Bolívares</button><button data-k="currency" data-v="usd" class="${S.currency === 'usd' ? 'on' : ''}">$ Dólares</button></div>`;
   const fmtRead = (kind, n) => kind === 'km' ? T.fmtNum(n, 0) + ' km' : T.fmtNum(n, 1) + ' h';
 
   function loadMe() {
@@ -198,7 +201,7 @@
 
   /* ---------- Combustible ---------- */
   function newFuel(db) {
-    return { unitId: db.shifts[me.id].unitId, projectId: lastOf(db, 'projectId') || db.projects[0].id, dispatch: 'externa', currency: 'usd', method: 'efectivo', amount: '', reading: '', liters: '', photos: {}, lastAttempt: null };
+    return { unitId: db.shifts[me.id].unitId, projectId: lastOf(db, 'projectId') || db.projects[0].id, dispatch: 'externa', currency: 'ves', method: 'pago_movil', amount: '', reading: '', liters: '', photos: {}, lastAttempt: null };
   }
   const fuelFallback = db => F.dispatch === 'externa' ? db.projects.find(p => p.id === F.projectId) : db.patio;
   function fuelCheck(db) {
@@ -241,12 +244,8 @@
         <button data-k="dispatch" data-v="externa" class="${ext ? 'on' : ''}">Estación externa</button>
         <button data-k="dispatch" data-v="interna" class="${!ext ? 'on' : ''}">Tanque de patio</button></div></div>
       ${ext ? `
-        <div class="field"><label>Moneda</label><div class="seg">
-          <button data-k="currency" data-v="usd" class="${F.currency === 'usd' ? 'on' : ''}">$ Dólares</button>
-          <button data-k="currency" data-v="ves" class="${F.currency === 'ves' ? 'on' : ''}">Bs. Bolívares</button></div></div>
-        <div class="field"><label>Método de pago</label><div class="seg">
-          <button data-k="method" data-v="efectivo" class="${F.method === 'efectivo' ? 'on' : ''}">Efectivo</button>
-          <button data-k="method" data-v="pago_movil" class="${F.method === 'pago_movil' ? 'on' : ''}">Pago Móvil</button></div></div>
+        <div class="field"><label>Moneda</label>${curSeg(F)}</div>
+        <div class="field"><label>Método de pago</label>${methodSeg(F)}</div>
         <div class="field"><label>Monto pagado</label><input class="input" id="fa" inputmode="decimal" placeholder="0,00" value="${esc(F.amount)}">
           <span class="hint">Saldo para combustible: ${T.fmtMoney(F.currency, bal[F.currency].comb)}</span></div>` : `
         <div class="queue-note" style="margin-bottom:14px">${ic('droplet', 18)} Despacho propio de la empresa: no descuenta de tu saldo.</div>`}
@@ -303,7 +302,7 @@
   }
 
   /* ---------- Gastos / viáticos ---------- */
-  function newExp(db) { return { category: 'Comida', currency: 'usd', method: 'efectivo', amount: '', reason: '', projectId: lastOf(db, 'projectId') || db.projects[0].id, photo: null }; }
+  function newExp(db) { return { category: 'Comida', currency: 'ves', method: 'pago_movil', amount: '', reason: '', projectId: lastOf(db, 'projectId') || db.projects[0].id, photo: null }; }
   function renderExp(v, db) {
     if (!E) E = newExp(db);
     const bal = db.balances[me.id][E.currency].viat;
@@ -312,12 +311,8 @@
       <div><div class="m-title">Registrar gasto</div><div class="m-sub">Se descuenta de tu saldo de viáticos.</div></div>
       <div>
       <div class="field"><label>Tipo de gasto</label><div class="chips">${CATS.map(c => `<button class="chip ${E.category === c ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('')}</div></div>
-      <div class="field"><label>Moneda</label><div class="seg">
-        <button data-k="currency" data-v="usd" class="${E.currency === 'usd' ? 'on' : ''}">$ Dólares</button>
-        <button data-k="currency" data-v="ves" class="${E.currency === 'ves' ? 'on' : ''}">Bs. Bolívares</button></div></div>
-      <div class="field"><label>Método</label><div class="seg">
-        <button data-k="method" data-v="efectivo" class="${E.method === 'efectivo' ? 'on' : ''}">Efectivo</button>
-        <button data-k="method" data-v="pago_movil" class="${E.method === 'pago_movil' ? 'on' : ''}">Pago Móvil / Transf.</button></div></div>
+      <div class="field"><label>Moneda</label>${curSeg(E)}</div>
+      <div class="field"><label>Método</label>${methodSeg(E)}</div>
       <div class="field"><label>Monto</label><input class="input" id="ea" inputmode="decimal" placeholder="0,00" value="${esc(E.amount)}">
         <span class="hint" id="eah"></span></div>
       <div class="field"><label>Motivo</label><input class="input" id="er" placeholder="Ej. almuerzo de la cuadrilla" value="${esc(E.reason)}"></div>
@@ -442,7 +437,7 @@
     if (t.dataset.go) { screen = t.dataset.go; if (screen === 'fuel') F = null; if (screen === 'exp') E = null; return render(); }
     if (t.dataset.close) return closeShift();
     if (t.dataset.logout) return logout();
-    if (t.dataset.k) { const S = screen === 'fuel' ? F : E; S[t.dataset.k] = t.dataset.v; if (screen === 'fuel' && t.dataset.k === 'dispatch') delete F.photos.surtidor; return render(); }
+    if (t.dataset.k) { const S = screen === 'fuel' ? F : E; S[t.dataset.k] = t.dataset.v; if (t.dataset.k === 'currency') S.method = METHODS[S.currency][0][0]; if (screen === 'fuel' && t.dataset.k === 'dispatch') delete F.photos.surtidor; return render(); }
     if (t.dataset.cat) { E.category = t.dataset.cat; return render(); }
     if (t.dataset.photo) return takePhoto(t.dataset.photo);
     if (t.dataset.gps) {

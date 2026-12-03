@@ -255,7 +255,7 @@
       <div class="grid2">
         <div class="card panel-card"><h2>Recargar saldo</h2><p class="desc">El chofer lo ve en su app al instante.</p>
           <div class="field"><label>Chofer</label><select class="select" id="rd">${drivers.map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></div>
-          <div class="form-row"><div class="field"><label>Moneda</label><select class="select" id="rc"><option value="usd">Dólares ($)</option><option value="ves">Bolívares (Bs.)</option></select></div>
+          <div class="form-row"><div class="field"><label>Moneda</label><select class="select" id="rc"><option value="ves">Bolívares (Bs.)</option><option value="usd">Dólares ($)</option></select></div>
           <div class="field"><label>Destino</label><select class="select" id="rp"><option value="viat">Viáticos</option><option value="comb">Combustible</option></select></div></div>
           <div class="field"><label>Monto</label><input class="input" id="ra" inputmode="decimal" placeholder="0.00"></div>
           <button class="btn btn-primary btn-block" id="rgo">${ic('plus', 18)} Recargar saldo</button></div>

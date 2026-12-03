@@ -371,7 +371,7 @@
 
   /* ---------- Textos ---------- */
   const TYPE = { fuel: 'Combustible', expense: 'Viático', hse: 'Checklist HSE', intento: 'Intento bloqueado', recarga: 'Recarga de saldo', cierre: 'Cierre de guardia' };
-  const METHOD = { efectivo: 'Efectivo', pago_movil: 'Pago Móvil / Transf.' };
+  const METHOD = { efectivo: 'Efectivo', pago_movil: 'Pago Móvil / Transf.', otro: 'Otro' };
   function describe(db, r) {
     const u = db.units.find(x => x.id === r.unitId), p = db.projects.find(x => x.id === r.projectId), d = db.users.find(x => x.id === r.driverId);
     let detail = '', amount = '';
