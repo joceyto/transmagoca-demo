@@ -198,9 +198,9 @@
 
   /* ---------- Combustible ---------- */
   function newFuel(db) {
-    return { unitId: db.shifts[me.id].unitId, projectId: lastOf(db, 'projectId') || db.projects[0].id, dispatch: 'externa', stationId: db.stations[0].id, currency: 'usd', method: 'efectivo', amount: '', reading: '', liters: '', photos: {}, lastAttempt: null };
+    return { unitId: db.shifts[me.id].unitId, projectId: lastOf(db, 'projectId') || db.projects[0].id, dispatch: 'externa', currency: 'usd', method: 'efectivo', amount: '', reading: '', liters: '', photos: {}, lastAttempt: null };
   }
-  const fuelFallback = db => F.dispatch === 'externa' ? db.stations.find(s => s.id === F.stationId) : db.patio;
+  const fuelFallback = db => F.dispatch === 'externa' ? db.projects.find(p => p.id === F.projectId) : db.patio;
   function fuelCheck(db) {
     const u = db.units.find(x => x.id === F.unitId);
     const r = num(F.reading), l = num(F.liters), a = num(F.amount);
@@ -241,7 +241,6 @@
         <button data-k="dispatch" data-v="externa" class="${ext ? 'on' : ''}">Estación externa</button>
         <button data-k="dispatch" data-v="interna" class="${!ext ? 'on' : ''}">Tanque de patio</button></div></div>
       ${ext ? `
-        <div class="field"><label>Estación de servicio</label><select class="select" id="fs">${db.stations.map(s => `<option value="${s.id}" ${s.id === F.stationId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
         <div class="field"><label>Moneda</label><div class="seg">
           <button data-k="currency" data-v="usd" class="${F.currency === 'usd' ? 'on' : ''}">$ Dólares</button>
           <button data-k="currency" data-v="ves" class="${F.currency === 'ves' ? 'on' : ''}">Bs. Bolívares</button></div></div>
@@ -266,7 +265,6 @@
       <p class="hint" style="text-align:center">${T.isOnline() ? 'Llega al panel del supervisor al instante.' : 'Sin señal: se guarda en el teléfono y se envía solo.'}</p>`;
     $('#fu').onchange = e => { F.unitId = e.target.value; F.photos = {}; render(); };
     $('#fp').onchange = e => F.projectId = e.target.value;
-    if ($('#fs')) $('#fs').onchange = e => F.stationId = e.target.value;
     $('#fgo').onclick = submitFuel;
     showFuelAlert(db);
   }
@@ -295,7 +293,7 @@
     const at = F.photos.surtidor;
     const rec = {
       type: 'fuel', status: 'pendiente', driverId: me.id, unitId: F.unitId, projectId: F.projectId, ts: Date.now(),
-      lat: at.lat, lng: at.lng, gpsSim: at.sim, dispatch: F.dispatch, stationId: ext ? F.stationId : null,
+      lat: at.lat, lng: at.lng, gpsSim: at.sim, dispatch: F.dispatch,
       currency: ext ? F.currency : 'usd', method: ext ? F.method : '', amount: ext ? c.a : 0, reading: c.r, liters: c.l,
       photos: { tablero: F.photos.tablero.src, surtidor: F.photos.surtidor.src }
     };

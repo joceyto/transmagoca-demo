@@ -4,7 +4,7 @@
    en tiempo real mediante el evento "storage" (funciona entre pestañas y entre marcos). */
 (function () {
   'use strict';
-  const KEY = 'tmg_demo_v2', QKEY = 'tmg_queue_v2', THEME_KEY = 'tmg_theme', NET_KEY = 'tmg_net_off', GPS_KEY = 'tmg_gps_real';
+  const KEY = 'tmg_demo_v3', QKEY = 'tmg_queue_v2', THEME_KEY = 'tmg_theme', NET_KEY = 'tmg_net_off', GPS_KEY = 'tmg_gps_real';
 
   const pad = n => String(n).padStart(2, '0');
   const uid = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-5);
@@ -64,7 +64,7 @@
   /* ---------- Datos base ---------- */
   function baseData() {
     return {
-      version: 2,
+      version: 3,
       users: [
         { id: 'd1', user: 'jperez', pass: '1234', name: 'José Pérez', role: 'chofer' },
         { id: 'd2', user: 'lrodriguez', pass: '1234', name: 'Luis Rodríguez', role: 'chofer' },
@@ -122,13 +122,6 @@
       if (perf != null && (perf < u.min || perf > u.max))
         a.push({ code: 'perf', msg: `Rendimiento anómalo: ${fmtNum(perf)} ${u.kind === 'km' ? 'km/L' : 'L/h'} (histórico de la unidad: ${fmtNum(u.min, 1)}–${fmtNum(u.max, 1)})` });
       if (r.liters > u.tank) a.push({ code: 'tank', msg: `Carga de ${fmtNum(r.liters, 0)} L supera la capacidad del tanque (${u.tank} L)` });
-      if (r.dispatch === 'externa') {
-        const st = db.stations.find(s => s.id === r.stationId);
-        if (st) {
-          const d = haversine(r, st);
-          if (d > db.gpsRadiusKm) a.push({ code: 'gps', msg: `GPS a ${fmtNum(d, 1)} km de ${st.name} (radio permitido: ${Math.round(db.gpsRadiusKm * 1000)} m)` });
-        }
-      }
     }
     if (r.type === 'intento') a.push({ code: 'block', msg: r.reason });
     if (r.type === 'hse' && r.fails && r.fails.length) a.push({ code: 'hsefail', msg: 'Checklist con fallas: ' + r.fails.join(', ') });
@@ -192,7 +185,7 @@
     const fuel = o => {
       const u = db.units.find(x => x.id === o.unitId);
       const loc = o.loc || (o.dispatch === 'externa' ? jitter(S(o.stationId), 0.12) : jitter(db.patio, 0.08));
-      delete o.loc;
+      delete o.loc; delete o.stationId;
       const rd = u.kind === 'km' ? fmtNum(o.reading, 0) + ' km' : fmtNum(o.reading, 1) + ' h';
       recs.push(Object.assign({ id: uid(), type: 'fuel', status: 'pendiente', gpsSim: true }, o, loc, {
         photos: {
@@ -240,7 +233,7 @@
 
   /* ---------- Almacenamiento ---------- */
   function load() {
-    try { const s = localStorage.getItem(KEY); if (s) { const d = JSON.parse(s); if (d && d.version === 2) return d; } } catch (e) { }
+    try { const s = localStorage.getItem(KEY); if (s) { const d = JSON.parse(s); if (d && d.version === 3) return d; } } catch (e) { }
     const d = seed(); save(d); return d;
   }
   function save(db) {
@@ -383,9 +376,8 @@
     const u = db.units.find(x => x.id === r.unitId), p = db.projects.find(x => x.id === r.projectId), d = db.users.find(x => x.id === r.driverId);
     let detail = '', amount = '';
     if (r.type === 'fuel') {
-      const st = db.stations.find(s => s.id === r.stationId);
       const k = r.kind || (u && u.kind);
-      detail = `${fmtNum(r.liters, 1)} L · ${r.dispatch === 'externa' ? (st ? st.name : 'Estación externa') : 'Tanque interno patio'} · ${k === 'km' ? fmtNum(r.reading, 0) + ' km' : fmtNum(r.reading, 1) + ' h'}`;
+      detail = `${fmtNum(r.liters, 1)} L · ${r.dispatch === 'externa' ? 'Estación externa' : 'Tanque interno patio'} · ${k === 'km' ? fmtNum(r.reading, 0) + ' km' : fmtNum(r.reading, 1) + ' h'}`;
       amount = r.dispatch === 'externa' ? fmtMoney(r.currency, r.amount) : '—';
     } else if (r.type === 'expense') { detail = `${r.category} · ${r.reason || ''}`; amount = fmtMoney(r.currency, r.amount); }
     else if (r.type === 'hse') detail = (r.fails && r.fails.length) ? `${r.fails.length} punto(s) con falla · firmado` : 'Todo conforme · firmado';

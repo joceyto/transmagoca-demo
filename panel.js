@@ -146,7 +146,7 @@
     const db = T.load(), r = db.records.find(x => x.id === id);
     if (!r) return closeDrawer();
     openId = id;
-    const d = T.describe(db, r), u = db.units.find(x => x.id === r.unitId), st = db.stations.find(s => s.id === r.stationId);
+    const d = T.describe(db, r), u = db.units.find(x => x.id === r.unitId);
     const kv = [['Fecha y hora', T.fmtDateTime(r.ts)], ['Chofer', d.driver]];
     if (u) kv.push(['Unidad', `${u.name} · ${u.plate}`]);
     if (r.projectId) kv.push(['Centro de costo', d.project]);
@@ -154,7 +154,6 @@
     if (r.type === 'fuel') {
       const k = r.kind || u.kind;
       kv.push(['Despacho', r.dispatch === 'externa' ? 'Estación externa' : 'Tanque interno de patio']);
-      if (st) kv.push(['Estación', st.name]);
       kv.push(['Litros', T.fmtNum(r.liters, 1) + ' L' + (u ? ` (tanque ${u.tank} L)` : '')]);
       kv.push([k === 'km' ? 'Odómetro' : 'Horómetro', `${k === 'km' ? T.fmtNum(r.prevReading, 0) + ' → ' + T.fmtNum(r.reading, 0) + ' km' : T.fmtNum(r.prevReading, 1) + ' → ' + T.fmtNum(r.reading, 1) + ' h'}`]);
       kv.push(['Rendimiento', r.perf != null ? `${T.fmtNum(r.perf)} ${k === 'km' ? 'km/L' : 'L/h'} (esperado ${T.fmtNum(u.min, 1)}–${T.fmtNum(u.max, 1)})` : '—']);
@@ -193,7 +192,7 @@
         ${r.alerts && r.alerts.length ? `<div class="alert-list">${r.alerts.map(a => `<div class="alert-box">${ic('alert', 18)}<span>${esc(a.msg)}</span></div>`).join('')}</div>` : ''}
         <div class="card kv">${kv.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>
         ${extra}${photos}
-        ${r.lat != null ? `<div><div class="h3">Ubicación del registro</div><div id="map"></div>${r.type === 'fuel' && r.dispatch === 'externa' ? `<div class="hint" style="margin-top:6px">Círculo amarillo: radio permitido alrededor de la estación (${Math.round(db.gpsRadiusKm * 1000)} m).</div>` : ''}</div>` : ''}
+        ${r.lat != null ? `<div><div class="h3">Ubicación del registro</div><div id="map"></div></div>` : ''}
       </div>
       ${canReview ? `<div class="d-foot"><button class="btn btn-red" id="drej">${ic('x', 18)} Rechazar</button><button class="btn btn-green" id="dok">${ic('check', 18)} Aprobar</button></div>` : ''}
       ${canMark ? `<div class="d-foot"><button class="btn btn-outline" id="dmark">${ic('check', 18)} Marcar como revisado</button></div>` : ''}`;
@@ -213,11 +212,6 @@
       map = L.map('map', { scrollWheelZoom: false, attributionControl: true }).setView([r.lat, r.lng], 15);
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
       const pt = L.circleMarker([r.lat, r.lng], { radius: 9, color: '#fff', weight: 3, fillColor: (r.alerts && r.alerts.length) ? '#EF4444' : '#180161', fillOpacity: 1 }).addTo(map).bindPopup(`<b>${esc(d.driver)}</b><br>${T.fmtDateTime(r.ts)}`);
-      if (r.type === 'fuel' && r.dispatch === 'externa' && st) {
-        L.circle([st.lat, st.lng], { radius: db.gpsRadiusKm * 1000, color: '#FFB81C', weight: 2, fillColor: '#FFB81C', fillOpacity: .15 }).addTo(map);
-        L.circleMarker([st.lat, st.lng], { radius: 7, color: '#180161', weight: 2, fillColor: '#FFB81C', fillOpacity: 1 }).addTo(map).bindTooltip(st.name);
-        map.fitBounds(L.latLngBounds([[r.lat, r.lng], [st.lat, st.lng]]).pad(0.35));
-      }
       pt.openPopup();
       setTimeout(() => map && map.invalidateSize(), 300);
     }, 60);
