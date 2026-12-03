@@ -97,7 +97,7 @@ textarea.input{padding:12px 14px;min-height:76px;resize:vertical}
 .bal .row{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);padding-top:6px;margin-top:6px;border-top:1px dashed var(--border)}
 .bal .row{font-size:12px;gap:6px}
 .bal .row b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
-.m-app{overflow-x:hidden}
+.m-app{overflow-x:clip}
 .logo{display:block;height:auto;max-width:100%}
 .m-top{min-height:64px}
 .m-top .logo{height:21px;width:auto}
@@ -338,3 +338,6 @@ html{scrollbar-color:rgba(43,26,143,.35) transparent;accent-color:var(--navy2);c
 ::-webkit-scrollbar-track{background:transparent}
 button:focus-visible,a:focus-visible,[tabindex]:focus-visible,.chip:focus-visible{outline:2px solid var(--navy2);outline-offset:2px}
 [data-theme="night"] button:focus-visible,[data-theme="night"] a:focus-visible,[data-theme="night"] .chip:focus-visible{outline-color:var(--yellow)}
+
+.logo-btn{background:none;border:0;padding:0;cursor:pointer;display:flex;align-items:center;border-radius:6px}
+.m-top .icon-btn.is-here{opacity:.55}

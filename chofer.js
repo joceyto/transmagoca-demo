@@ -75,14 +75,21 @@
     $('#top').classList.toggle('hidden', !me);
     if (!me) { $('#top').innerHTML = ''; return; }
     $('#top').innerHTML = `
-      <img class="logo" src="logo-blanco.svg" alt="TRANSMAGOCA">
+      <button class="logo-btn" id="logoBtn" aria-label="Ir al inicio"><img class="logo" src="logo-blanco.svg" alt="TRANSMAGOCA"></button>
       <div class="right">
+        <button class="icon-btn ${screen === 'home' ? 'is-here' : ''}" id="homeBtn" title="Inicio" aria-label="Ir al inicio">${ic('home', 20)}</button>
         <button class="net ${on ? '' : 'off'}" id="netBtn" title="${on ? 'En línea · tocar para simular sin señal' : 'Sin señal · tocar para reconectar'}"><span class="dot"></span><span class="${on ? 'lbl' : ''}">${on ? 'En línea' : 'Sin señal' + (q ? ` (${q})` : '')}</span></button>
         <button class="icon-btn" id="themeBtn" data-theme-icon title="Modo día / noche"></button>
       </div>`;
     T.applyTheme();
     $('#themeBtn').onclick = () => T.toggleTheme();
     $('#netBtn').onclick = toggleNet;
+    $('#homeBtn').onclick = $('#logoBtn').onclick = goHome;
+  }
+  // Inicio desde cualquier pantalla
+  function goHome() {
+    document.querySelectorAll('.overlay').forEach(o => o.remove());
+    Hs = null; screen = 'home'; window.scrollTo(0, 0); render();
   }
   function logout() { sessionStorage.removeItem(SESS); me = null; screen = 'home'; F = E = Hs = null; render(); }
   function toggleNet() {
