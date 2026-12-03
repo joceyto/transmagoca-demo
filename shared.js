@@ -13,8 +13,8 @@
   const fmtDate = ts => { const d = new Date(ts); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; };
   const fmtDateTime = ts => { const d = new Date(ts); return `${fmtDate(ts)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
   const fmtNum = (n, dec = 2) => Number(n || 0).toLocaleString('es-VE', { minimumFractionDigits: dec, maximumFractionDigits: dec });
-  const fmtUSD = n => '$ ' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const fmtVES = n => 'Bs. ' + fmtNum(n, 2);
+  const fmtUSD = n => '$\u00a0' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmtVES = n => 'Bs.\u00a0' + fmtNum(n, 2);
   const fmtMoney = (cur, n) => cur === 'usd' ? fmtUSD(n) : fmtVES(n);
   const clone = o => JSON.parse(JSON.stringify(o));
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -459,8 +459,8 @@
     db.maint.push({ id: uid(), unitId: 'U5', ts: Y - 40 * 24 * H, reading: 95000, by: 'María González', note: 'Cambio de aceite y filtros' });
     log(db, 'María González', 'Registró la llegada de una cisterna de 12.000 L (guía GD-004512)'); db.audit[0].ts = Y - 5 * 24 * H;
     // Avisos para los choferes
-    notify(db, 'd3', 'rechazo', 'Te rechazaron un gasto de $ 35.00 (Reparación menor): Sin orden de trabajo de mantenimiento', Y + 16 * H);
-    notify(db, 'd1', 'aprobado', 'Te aprobaron la carga de combustible de $ 26.00', now - 3 * H);
+    notify(db, 'd3', 'rechazo', 'Te rechazaron un gasto de $\u00a035.00 (Reparación menor): Sin orden de trabajo de mantenimiento', Y + 16 * H);
+    notify(db, 'd1', 'aprobado', 'Te aprobaron la carga de combustible de $\u00a026.00', now - 3 * H);
     return db;
   }
 

@@ -14,7 +14,7 @@
     else if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
     return Number(s);
   }
-  const METHODS = { ves: [['pago_movil', 'Pago Móvil / Transf.'], ['efectivo', 'Efectivo']], usd: [['efectivo', 'Efectivo'], ['otro', 'Otro']] };
+  const METHODS = { ves: [['pago_movil', 'Pago Móvil'], ['efectivo', 'Efectivo']], usd: [['efectivo', 'Efectivo'], ['otro', 'Otro']] };
   const methodSeg = S => `<div class="seg">${METHODS[S.currency].map(([v, t]) => `<button data-k="method" data-v="${v}" class="${S.method === v ? 'on' : ''}">${t}</button>`).join('')}</div>`;
   const curSeg = S => `<div class="seg"><button data-k="currency" data-v="ves" class="${S.currency === 'ves' ? 'on' : ''}">Bs. Bolívares</button><button data-k="currency" data-v="usd" class="${S.currency === 'usd' ? 'on' : ''}">$ Dólares</button></div>`;
   const fmtRead = (kind, n) => kind === 'km' ? T.fmtNum(n, 0) + ' km' : T.fmtNum(n, 1) + ' h';

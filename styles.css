@@ -238,7 +238,12 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
   .p-head,.p-content{padding-left:14px;padding-right:14px}
   .metrics{grid-template-columns:1fr 1fr}
   .metric .val{font-size:22px}
+  .p-head{flex-wrap:wrap;position:static}
+  .p-head>div:first-child{flex:1 1 100%}
+  .p-head .right{flex:1 1 100%;justify-content:flex-end}
+  table.tbl{min-width:820px}
 }
+@media(max-width:560px){.metrics{grid-template-columns:1fr}.tank-stats{grid-template-columns:1fr}.form-row{grid-template-columns:1fr}}
 .linkbtn{background:none;border:0;padding:0 2px;color:var(--navy2);font-weight:700;font-size:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 [data-theme="night"] .linkbtn{color:#D9D4FF}
 /* Checklist: botones Conforme / Falla */
@@ -322,3 +327,14 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 @media(max-width:900px){.tank-stats{grid-template-columns:1fr 1fr}.chk-grid{grid-template-columns:1fr}}
 .tbl-wrap.no-max{max-height:none}
 .row-btns{flex-wrap:nowrap}.row-btns .btn{white-space:nowrap}
+
+/* Superficies del navegador */
+::selection{background:rgba(255,184,28,.45);color:#180161}
+html{scrollbar-color:rgba(43,26,143,.35) transparent;accent-color:var(--navy2);caret-color:var(--navy2)}
+[data-theme="night"]{scrollbar-color:rgba(214,208,255,.28) transparent;accent-color:var(--yellow);caret-color:var(--yellow)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:rgba(43,26,143,.3);border-radius:10px;border:2px solid transparent;background-clip:padding-box}
+[data-theme="night"] ::-webkit-scrollbar-thumb{background-color:rgba(214,208,255,.25)}
+::-webkit-scrollbar-track{background:transparent}
+button:focus-visible,a:focus-visible,[tabindex]:focus-visible,.chip:focus-visible{outline:2px solid var(--navy2);outline-offset:2px}
+[data-theme="night"] button:focus-visible,[data-theme="night"] a:focus-visible,[data-theme="night"] .chip:focus-visible{outline-color:var(--yellow)}

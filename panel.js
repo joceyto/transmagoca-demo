@@ -129,7 +129,7 @@
       </div>
       ${maintNotice(db)}${expNotice(db)}${tankNotice(db)}
       <div class="card filters">
-        ${sel('date', 'Fecha', Object.entries(PERIOD).map(([k, t]) => k === 'hoy' ? [k, 'Hoy + pendientes anteriores'] : [k, t]), filt.date)}
+        ${sel('date', 'Fecha', Object.entries(PERIOD).map(([k, t]) => k === 'hoy' ? [k, 'Hoy y pendientes'] : [k, t]), filt.date)}
         ${sel('driver', 'Chofer', [['', 'Todos'], ...db.users.filter(u => u.role === 'chofer').map(u => [u.id, u.name])], filt.driver)}
         ${sel('unit', 'Vehículo', [['', 'Todos'], ...db.units.map(u => [u.id, u.name])], filt.unit)}
         ${sel('project', 'Proyecto / Taladro', [['', 'Todos'], ...db.projects.map(p => [p.id, p.name])], filt.project)}
