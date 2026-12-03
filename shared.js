@@ -399,7 +399,7 @@
       detail = `${fmtNum(r.liters, 1)} L · ${r.dispatch === 'externa' ? 'Estación externa' : 'Tanque interno patio'} · ${k === 'km' ? fmtNum(r.reading, 0) + ' km' : fmtNum(r.reading, 1) + ' h'}`;
       amount = r.dispatch === 'externa' ? fmtMoney(r.currency, r.amount) : '—';
     } else if (r.type === 'expense') { detail = `${r.category} · ${r.reason || ''}`; amount = fmtMoney(r.currency, r.amount); }
-    else if (r.type === 'hse') detail = (r.fails && r.fails.length) ? `${r.fails.length} punto(s) con falla · firmado` : 'Todo conforme · firmado';
+    else if (r.type === 'hse') detail = r.noUnit ? 'Inicio de turno sin unidad de la empresa · solo gastos' : (r.fails && r.fails.length) ? `${r.fails.length} punto(s) con falla · firmado` : 'Todo conforme · firmado';
     else if (r.type === 'intento') detail = r.reason;
     else if (r.type === 'recarga') { detail = r.pocket === 'comb' ? 'Saldo para combustible' : 'Saldo para viáticos'; amount = '+ ' + fmtMoney(r.currency, r.amount); }
     else if (r.type === 'cierre') { detail = `Reintegra ${fmtUSD(r.retUsd)} y ${fmtVES(r.retVes)}`; }

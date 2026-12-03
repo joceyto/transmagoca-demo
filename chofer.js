@@ -69,6 +69,7 @@
     const db = T.effectiveDb();
     lastTotal = balTotal(db);
     if (needsHSE(db)) { if (screen !== 'hse') { screen = 'hse'; Hs = null; } return renderHSE(v, db); }
+    if (screen === 'hse' && Hs && Hs.switching) return renderHSE(v, db);
     if (screen === 'hse' || screen === 'success') screen = 'home';
     ({ home: renderHome, fuel: renderFuel, exp: renderExp, hist: renderHist })[screen](v, db);
     if (screen !== shown) window.scrollTo(0, 0);
@@ -114,25 +115,37 @@
 
   /* ---------- Checklist HSE ---------- */
   function renderHSE(v, db) {
-    if (!Hs) Hs = { unitId: lastOf(db, 'unitId') || db.units[0].id, ans: {}, obs: {} };
+    if (!Hs) Hs = { step: 'unit', unitId: null, ans: {}, obs: {} };
+    const last = lastOf(db, 'unitId');
+    if (Hs.step === 'unit') {
+      v.innerHTML = `
+        ${Hs.switching ? `<button class="back" data-hseback="home">${ic('back', 18)} Inicio</button>` : ''}
+        <div><div class="m-title">${Hs.switching ? 'Cambiar de unidad' : '¿Qué vas a usar hoy?'}</div><div class="m-sub">Elige el vehículo o equipo de la empresa. Todo el turno trabajará con esa unidad.</div></div>
+        <div class="actions">
+          ${db.units.map(u => `<button class="action" data-unit="${u.id}"><span class="ic">${ic('truck', 22)}</span><span style="flex:1">${esc(u.name)}<small>${esc(u.plate)} · ${u.kind === 'km' ? 'odómetro' : 'horómetro'}</small></span>${u.id === last ? '<span class="badge b-blue">Última usada</span>' : ''}</button>`).join('')}
+        </div>
+        <div class="section-label">Sin unidad de la empresa</div>
+        <button class="action" data-unit="none"><span class="ic">${ic('wallet', 22)}</span><span>No usaré unidad de la empresa<small>Vehículo propio o diligencia: solo registrar gastos</small></span></button>`;
+      return;
+    }
+    const none = Hs.unitId === 'none', u = db.units.find(x => x.id === Hs.unitId);
     v.innerHTML = `
-      <div><div class="m-title">Checklist pre-operacional</div><div class="m-sub">Obligatorio al iniciar el turno.</div></div>
-      <div class="queue-note">${ic('lock', 18)} Combustible y viáticos quedan bloqueados hasta firmar.</div>
-      <div class="field" style="margin:0"><label>Unidad asignada</label>
-        <select class="select" id="hu">${db.units.map(u => `<option value="${u.id}" ${u.id === Hs.unitId ? 'selected' : ''}>${esc(u.name)} · ${esc(u.plate)}</option>`).join('')}</select></div>
+      <button class="back" data-hseback="unit">${ic('back', 18)} Cambiar unidad</button>
+      <div><div class="m-title">${none ? 'Inicio de turno' : 'Checklist pre-operacional'}</div><div class="m-sub">${none ? 'Sin unidad de la empresa: no aplica el checklist del vehículo.' : `${esc(u.name)} · ${esc(u.plate)}`}</div></div>
+      ${none ? `<div class="queue-note">${ic('wallet', 18)} En este turno solo podrás registrar gastos y viáticos. Si luego tomas una unidad, cámbiala desde el inicio.</div>`
+      : `<div class="queue-note">${ic('lock', 18)} Combustible y viáticos quedan bloqueados hasta firmar.</div>
       ${T.HSE_ITEMS.map(it => `
         <div class="card check-item">
           <h4>${it.t}</h4><p>${it.d}</p>
           <div class="seg"><button class="ok ${Hs.ans[it.id] === 'ok' ? 'on' : ''}" data-a="${it.id}" data-v="ok">${ic('check', 16)} Conforme</button><button class="bad ${Hs.ans[it.id] === 'falla' ? 'on' : ''}" data-a="${it.id}" data-v="falla">${ic('x', 16)} Falla</button></div>
           <textarea class="input ${Hs.ans[it.id] === 'falla' ? '' : 'hidden'}" style="margin-top:10px" data-o="${it.id}" placeholder="Describe la falla">${esc(Hs.obs[it.id] || '')}</textarea>
-        </div>`).join('')}
+        </div>`).join('')}`}
       <div class="card" style="padding:14px">
         <h4 style="color:var(--head);margin-bottom:8px">Firma del trabajador</h4>
         <div class="sig-wrap"><canvas id="sig"></canvas><div class="ph" id="sigph">Firme aquí con el dedo</div></div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><span class="hint">${esc(me.name)} · ${T.fmtDate(Date.now())}</span><button class="btn btn-outline btn-sm" id="sigclr">Borrar firma</button></div>
       </div>
-      <button class="btn btn-primary btn-block" id="hgo">${ic('shield', 18)} Firmar e iniciar turno</button>`;
-    $('#hu').onchange = e => Hs.unitId = e.target.value;
+      <button class="btn btn-primary btn-block" id="hgo">${ic('shield', 18)} Firmar e iniciar ${Hs.switching ? 'con esta unidad' : 'turno'}</button>`;
     sig = setupSig($('#sig'), () => $('#sigph').classList.add('hidden'));
     $('#sigclr').onclick = () => { sig.clear(); $('#sigph').classList.remove('hidden'); };
     $('#hgo').onclick = submitHSE;
@@ -156,18 +169,19 @@
   }
   async function submitHSE() {
     if (busy) return;
-    const missing = T.HSE_ITEMS.filter(it => !Hs.ans[it.id]);
+    const none = Hs.unitId === 'none';
+    const missing = none ? [] : T.HSE_ITEMS.filter(it => !Hs.ans[it.id]);
     if (missing.length) return T.toast('Responde todos los puntos del checklist', 'err');
     if (sig.isEmpty()) return T.toast('Falta la firma del trabajador', 'err');
-    const fails = T.HSE_ITEMS.filter(it => Hs.ans[it.id] === 'falla');
+    const fails = none ? [] : T.HSE_ITEMS.filter(it => Hs.ans[it.id] === 'falla');
     if (fails.some(it => !(Hs.obs[it.id] || '').trim())) return T.toast('Describe cada falla marcada', 'err');
     busy = true;
     const db = T.effectiveDb();
     const g = await T.getGPS(db.patio);
-    const rec = { type: 'hse', status: 'firmado', driverId: me.id, unitId: Hs.unitId, ts: Date.now(), lat: g.lat, lng: g.lng, gpsSim: g.sim, checks: { ...Hs.ans }, obs: { ...Hs.obs }, fails: fails.map(f => f.t), signature: sig.data() };
+    const rec = { type: 'hse', status: 'firmado', driverId: me.id, unitId: none ? null : Hs.unitId, noUnit: none, ts: Date.now(), lat: g.lat, lng: g.lng, gpsSim: g.sim, checks: { ...Hs.ans }, obs: { ...Hs.obs }, fails: fails.map(f => f.t), signature: sig.data() };
     try { T.submit(rec); } catch (e) { busy = false; return T.toast('Memoria de la demo llena. Restablece la demo desde el panel.', 'err'); }
     busy = false; Hs = null; screen = 'home';
-    T.toast(fails.length ? 'Turno iniciado. El supervisor fue notificado de las fallas.' : 'Checklist firmado. Turno iniciado.', fails.length ? '' : 'ok');
+    T.toast(none ? 'Turno iniciado sin unidad: solo gastos.' : fails.length ? 'Turno iniciado. El supervisor fue notificado de las fallas.' : 'Checklist firmado. Turno iniciado.', fails.length ? '' : 'ok');
     render();
   }
 
@@ -178,7 +192,7 @@
     const q = T.getQueue().filter(r => r.driverId === me.id).length;
     v.innerHTML = `
       <div><div class="m-title">Hola, ${esc(me.name.split(' ')[0])}</div>
-        <div class="m-sub" style="display:flex;gap:6px;align-items:center">${ic('shield', 14)} Turno desde ${T.fmtTime(sh.ts)} · ${esc(u ? u.name : '')}</div></div>
+        <div class="m-sub" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${ic('shield', 14)} Turno desde ${T.fmtTime(sh.ts)} · ${u ? esc(u.name) : 'Sin unidad (solo gastos)'} <button class="linkbtn" data-switch="1">${u ? 'Cambiar' : 'Tomar una unidad'}</button></div></div>
       ${q ? `<div class="queue-note">${ic('cloud', 18)} ${q} registro(s) guardado(s) en el teléfono. Se enviarán solos al volver la señal.</div>` : ''}
       <div class="section-label">Mi billetera</div>
       <div class="bal-grid">
@@ -189,8 +203,8 @@
       </div>
       <div class="section-label">Registrar</div>
       <div class="actions">
-        <button class="action primary" data-go="fuel"><span class="ic">${ic('fuel', 22)}</span><span>Cargar combustible<small>Gasolina o gasoil · fotos en vivo</small></span></button>
-        <button class="action" data-go="exp"><span class="ic">${ic('receipt', 22)}</span><span>Registrar gasto<small>Comida, peaje, cauchera, reparación</small></span></button>
+        ${u ? `<button class="action primary" data-go="fuel"><span class="ic">${ic('fuel', 22)}</span><span>Cargar combustible<small>Gasolina o gasoil · fotos en vivo</small></span></button>` : ''}
+        <button class="action ${u ? '' : 'primary'}" data-go="exp"><span class="ic">${ic('receipt', 22)}</span><span>Registrar gasto<small>Comida, peaje, cauchera, reparación</small></span></button>
         <button class="action" data-go="hist"><span class="ic">${ic('list', 22)}</span><span>Mis registros<small>Estado de aprobación</small></span></button>
         <button class="action" data-close="1"><span class="ic">${ic('lock', 22)}</span><span>Cerrar guardia<small>Cuadre de caja y vuelto a reintegrar</small></span></button>
       </div>
@@ -201,7 +215,7 @@
 
   /* ---------- Combustible ---------- */
   function newFuel(db) {
-    return { unitId: db.shifts[me.id].unitId, projectId: lastOf(db, 'projectId') || db.projects[0].id, dispatch: 'externa', currency: 'ves', method: 'pago_movil', amount: '', reading: '', liters: '', photos: {}, lastAttempt: null };
+    return { unitId: db.shifts[me.id].unitId || db.units[0].id, projectId: lastOf(db, 'projectId') || db.projects[0].id, dispatch: 'externa', currency: 'ves', method: 'pago_movil', amount: '', reading: '', liters: '', photos: {}, lastAttempt: null };
   }
   const fuelFallback = db => F.dispatch === 'externa' ? db.projects.find(p => p.id === F.projectId) : db.patio;
   function fuelCheck(db) {
@@ -433,11 +447,14 @@
 
   /* ---------- Eventos delegados ---------- */
   $('#view').addEventListener('click', async e => {
-    const t = e.target.closest('[data-go],[data-k],[data-photo],[data-cat],[data-gps],[data-a],[data-close],[data-logout]');
+    const t = e.target.closest('[data-go],[data-k],[data-photo],[data-cat],[data-gps],[data-a],[data-close],[data-logout],[data-unit],[data-switch],[data-hseback]');
     if (!t) return;
     if (t.dataset.go) { screen = t.dataset.go; if (screen === 'fuel') F = null; if (screen === 'exp') E = null; return render(); }
     if (t.dataset.close) return closeShift();
     if (t.dataset.logout) return logout();
+    if (t.dataset.unit) { Hs.unitId = t.dataset.unit; Hs.step = 'check'; Hs.ans = {}; Hs.obs = {}; window.scrollTo(0, 0); return render(); }
+    if (t.dataset.switch) { Hs = { step: 'unit', unitId: null, ans: {}, obs: {}, switching: true }; screen = 'hse'; window.scrollTo(0, 0); return render(); }
+    if (t.dataset.hseback) { if (t.dataset.hseback === 'home') { Hs = null; screen = 'home'; } else { Hs.step = 'unit'; } window.scrollTo(0, 0); return render(); }
     if (t.dataset.k) { const S = screen === 'fuel' ? F : E; S[t.dataset.k] = t.dataset.v; if (t.dataset.k === 'currency') S.method = METHODS[S.currency][0][0]; if (screen === 'fuel' && t.dataset.k === 'dispatch') delete F.photos.surtidor; return render(); }
     if (t.dataset.cat) { E.category = t.dataset.cat; return render(); }
     if (t.dataset.photo) return takePhoto(t.dataset.photo);

@@ -168,7 +168,10 @@
       kv.push(['Categoría', r.category], ['Monto', T.fmtMoney(r.currency, r.amount)], ['Método', T.METHOD[r.method] || r.method], ['Motivo', r.reason]);
       photos = `<div><div class="h3">Recibo</div><div class="photos"><figure data-img="photo"><img src="${T.photoSrc(r.photo)}" alt=""><figcaption>Factura / nota de entrega</figcaption></figure></div></div>`;
     }
-    if (r.type === 'hse') {
+    if (r.type === 'hse' && r.noUnit) {
+      extra = `<div class="queue-note">${ic('wallet', 18)} Inició turno sin unidad de la empresa (vehículo propio o diligencia). No aplica checklist del vehículo; solo puede registrar gastos.</div>`;
+      photos = `<div><div class="h3">Firma digital</div><img class="sig-img" src="${T.photoSrc(r.signature)}" alt="Firma"></div>`;
+    } else if (r.type === 'hse') {
       extra = `<div class="card" style="padding:16px"><div class="h3">Checklist pre-operacional</div>${T.HSE_ITEMS.map(it => {
         const okk = (r.checks || {})[it.id] === 'ok';
         return `<div style="display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px dashed var(--border)"><div><b style="font-size:14px">${it.t}</b>${!okk && r.obs && r.obs[it.id] ? `<div class="hint">${esc(r.obs[it.id])}</div>` : ''}</div><span class="badge ${okk ? 'b-green' : 'b-red'}">${okk ? 'Conforme' : 'Falla'}</span></div>`;
@@ -247,7 +250,7 @@
         const b = db.balances[u.id] || { usd: { comb: 0, viat: 0 }, ves: { comb: 0, viat: 0 } }, sh = db.shifts[u.id];
         const on = sh && sh.day === T.dayKey(Date.now()), un = sh && db.units.find(x => x.id === sh.unitId);
         return `<div class="card drv"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h4>${esc(u.name)}</h4>${on ? `<span class="badge b-green">En turno</span>` : `<span class="badge b-gray">Sin turno hoy</span>`}</div>
-          <div class="hint" style="margin-bottom:8px">${on ? `Desde ${T.fmtTime(sh.ts)} · ${esc(un ? un.name : '')}` : 'Debe firmar el checklist HSE para operar'}</div>
+          <div class="hint" style="margin-bottom:8px">${on ? `Desde ${T.fmtTime(sh.ts)} · ${un ? esc(un.name) : 'Sin unidad (solo gastos)'}` : 'Debe firmar el checklist HSE para operar'}</div>
           <div class="r"><span class="muted">Combustible $</span><b class="num">${T.fmtUSD(b.usd.comb)}</b></div>
           <div class="r"><span class="muted">Viáticos $</span><b class="num">${T.fmtUSD(b.usd.viat)}</b></div>
           <div class="r"><span class="muted">Combustible Bs.</span><b class="num">${T.fmtVES(b.ves.comb)}</b></div>
