@@ -20,7 +20,8 @@
   }
   const PERIOD = { hoy: 'Hoy', ayer: 'Ayer', '7': 'Últimos 7 días', '30': 'Últimos 30 días', todo: 'Todo el historial' };
   function filtered(db) {
-    return db.records.filter(r => inPeriod(r.ts, filt.date) && (!filt.driver || r.driverId === filt.driver) && (!filt.unit || r.unitId === filt.unit) &&
+    const carry = r => filt.date === 'hoy' && ((isPend(r) && r.alerts && r.alerts.length) || r.status === 'por_liquidar');
+    return db.records.filter(r => (inPeriod(r.ts, filt.date) || carry(r)) && (!filt.driver || r.driverId === filt.driver) && (!filt.unit || r.unitId === filt.unit) &&
       (!filt.project || r.projectId === filt.project) && (!filt.type || (filt.type === 'alert' ? (r.alerts && r.alerts.length) : r.type === filt.type))).sort((a, b) => prio(a) - prio(b) || b.ts - a.ts);
   }
   // Orden de la bandeja: pendientes con alerta, luego pendientes, luego lo ya revisado
@@ -54,13 +55,15 @@
       if (!u || u.pass !== $('#lp').value) return err('Usuario o contraseña incorrectos.');
       if (u.active === false) return err('Usuario desactivado. Consulta con administración.');
       if (u.role === 'chofer') return err('Los choferes y operadores ingresan por la app móvil.');
-      sessionStorage.setItem(SESS, u.id); me = u; render();
+      const enter = () => { sessionStorage.setItem(SESS, u.id); me = T.load().users.find(x => x.id === u.id); render(); };
+      if (u.tempPass) return T.askNewPass(u.id, enter);
+      enter();
     };
     $('#lgo').onclick = go; $('#lp').onkeydown = e => { if (e.key === 'Enter') go(); };
   }
 
   /* ---------- Layout ---------- */
-  const TITLES = { monitor: ['Monitoreo en vivo', 'Recargas, gastos y checklists de todos los choferes'], saldos: ['Saldos y liquidación', 'Cuentas por chofer, recargas y cierre de guardias'], flota: ['Flota y tanque', 'Unidades, documentos, mantenimiento y tanque del patio'], reportes: ['Reportes', 'Consolidado por centro de costo, unidad y chofer'], usuarios: ['Usuarios', 'Accesos, datos del personal y certificaciones'] };
+  const TITLES = { monitor: ['Monitoreo en vivo', 'Recargas, gastos y checklists de todos los choferes'], saldos: ['Saldos y liquidación', 'Cuentas por chofer, recargas y cierre de guardias'], flota: ['Flota y tanque', 'Unidades, documentos, mantenimiento y tanque del patio'], reportes: ['Reportes', 'Consolidado por centro de costo, unidad y chofer'], usuarios: ['Usuarios', 'Accesos, datos del personal y certificaciones'], config: ['Configuración', 'Centros de costo, controles, certificaciones y bitácora'] };
   const isAdmin = () => me && me.role === 'admin';
   const adminOnly = txt => `<div class="hint lock-note">${ic('lock', 14)} ${txt || 'Solo el administrador puede hacer cambios aquí.'}</div>`;
   function render() {
@@ -76,7 +79,7 @@
         <button class="nav-btn ${tab === 'saldos' ? 'on' : ''}" data-tab="saldos">${ic('wallet', 19)} Saldos y liquidación</button>
         <button class="nav-btn ${tab === 'flota' ? 'on' : ''}" data-tab="flota">${ic('truck', 19)} Flota</button>
         <button class="nav-btn ${tab === 'reportes' ? 'on' : ''}" data-tab="reportes">${ic('file', 19)} Reportes</button>
-        ${isAdmin() ? `<button class="nav-btn ${tab === 'usuarios' ? 'on' : ''}" data-tab="usuarios">${ic('users', 19)} Usuarios</button>` : ''}
+        ${isAdmin() ? `<button class="nav-btn ${tab === 'usuarios' ? 'on' : ''}" data-tab="usuarios">${ic('users', 19)} Usuarios</button><button class="nav-btn ${tab === 'config' ? 'on' : ''}" data-tab="config">${ic('shield', 19)} Configuración</button>` : ''}
         <div class="foot">Datos de demostración.${isAdmin() ? `<br><a href="#" id="reset" style="color:#FFB81C;font-weight:600">Restablecer demo</a>` : ''}</div>
       </nav>
       <section class="p-main">
@@ -96,8 +99,8 @@
     $('#outBtn').onclick = () => { sessionStorage.removeItem(SESS); me = null; closeDrawer(); render(); };
     if ($('#reset')) $('#reset').onclick = e => { e.preventDefault(); if (confirm('¿Restablecer todos los datos de la demo?')) { T.reset(); seen = new Set(T.load().records.map(r => r.id)); fresh.clear(); closeDrawer(); render(); T.toast('Demo restablecida', 'ok'); } };
     document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
-    if (tab === 'usuarios' && !isAdmin()) tab = 'monitor';
-    ({ monitor: renderMonitor, saldos: renderSaldos, flota: renderFlota, reportes: renderReportes, usuarios: renderUsuarios })[tab](db, $('#content'));
+    if ((tab === 'usuarios' || tab === 'config') && !isAdmin()) tab = 'monitor';
+    ({ monitor: renderMonitor, saldos: renderSaldos, flota: renderFlota, reportes: renderReportes, usuarios: renderUsuarios, config: renderConfig })[tab](db, $('#content'));
   }
 
   /* ---------- Monitoreo ---------- */
@@ -107,12 +110,12 @@
     const list = filtered(db);
     const fuelT = today.filter(r => r.type === 'fuel' && r.status !== 'rechazado'), L = (f) => fuelT.filter(f).reduce((a, r) => a + r.liters, 0);
     const fu = r => r.fuel || (db.units.find(u => u.id === r.unitId) || {}).fuel;
-    const drivers = db.users.filter(u => u.role === 'chofer' && u.active !== false);
+    const drivers = db.users.filter(u => u.role === 'chofer');
     const street = { usd: 0, ves: 0 }, back = { usd: 0, ves: 0 };
     drivers.forEach(u => { const b = db.balances[u.id]; if (!b) return; const sh = db.shifts[u.id], onT = sh && sh.day === T.dayKey(Date.now()), pend = db.records.some(r => r.type === 'cierre' && r.driverId === u.id && r.status === 'por_liquidar');
       [['usd', 'debtUsd'], ['ves', 'debtVes']].forEach(([c, d]) => { const v = Math.max(b[c], 0) + (b[d] || 0); street[c] += v; if (onT || pend) back[c] += v; }); });
-    const onRoute = Object.keys(T.unitsInUse(db, null)).length;
-    const noHse = drivers.filter(u => { const sh = db.shifts[u.id]; return !(sh && sh.day === T.dayKey(Date.now())); }).length;
+    const onRoute = Object.values(db.shifts).filter(sh => sh && sh.day === T.dayKey(Date.now()) && sh.unitId).length;
+    const noHse = drivers.filter(u => { const sh = db.shifts[u.id]; return sh && sh.day !== T.dayKey(Date.now()); }).length;
     const sel = (id, label, opts, val) => `<div class="field"><label>${label}</label><select class="select" data-f="${id}">${opts.map(([v, t]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>`;
     el.innerHTML = `
       <div class="metrics">
@@ -122,11 +125,11 @@
         <div class="card metric"><div class="lbl">${ic('wallet', 16)} Dinero en la calle</div><div class="val val-2"><span>${T.fmtUSD(street.usd)}</span><span>${T.fmtVES(street.ves)}</span></div>
           <div class="foot">Debe volver a caja hoy: <b>${T.fmtUSD(back.usd)}</b> · <b>${T.fmtVES(back.ves)}</b></div></div>
         <div class="card metric ${nAlerts ? 'alert' : ''}"><div class="lbl">${ic('alert', 16)} Alertas pendientes</div><div class="val">${nAlerts}</div><div class="foot">Requieren revisión humana</div></div>
-        <div class="card metric ${noHse ? 'warn' : ''}"><div class="lbl">${ic('truck', 16)} Flota operativa</div><div class="val">${onRoute} <small>en ruta</small></div><div class="foot">${noHse ? `<b class="warn-txt">${noHse} chofer${noHse === 1 ? '' : 'es'} sin checklist HSE hoy</b>` : 'Todos con checklist HSE firmado'}</div></div>
+        <div class="card metric ${noHse ? 'warn' : ''}"><div class="lbl">${ic('truck', 16)} Flota operativa</div><div class="val">${onRoute} <small>en ruta</small></div><div class="foot">${noHse ? `<b class="warn-txt">${noHse} guardia${noHse === 1 ? '' : 's'} abierta${noHse === 1 ? '' : 's'} sin checklist HSE hoy</b>` : 'Guardias abiertas con checklist HSE de hoy'}</div></div>
       </div>
       ${maintNotice(db)}${expNotice(db)}${tankNotice(db)}
       <div class="card filters">
-        ${sel('date', 'Fecha', Object.entries(PERIOD), filt.date)}
+        ${sel('date', 'Fecha', Object.entries(PERIOD).map(([k, t]) => k === 'hoy' ? [k, 'Hoy + pendientes anteriores'] : [k, t]), filt.date)}
         ${sel('driver', 'Chofer', [['', 'Todos'], ...db.users.filter(u => u.role === 'chofer').map(u => [u.id, u.name])], filt.driver)}
         ${sel('unit', 'Vehículo', [['', 'Todos'], ...db.units.map(u => [u.id, u.name])], filt.unit)}
         ${sel('project', 'Proyecto / Taladro', [['', 'Todos'], ...db.projects.map(p => [p.id, p.name])], filt.project)}
@@ -176,16 +179,18 @@
     if (r.type === 'fuel') {
       const k = r.kind || u.kind;
       kv.push(['Despacho', r.dispatch === 'externa' ? 'Estación externa' : 'Tanque interno de patio']);
-      kv.push(['Litros', T.fmtNum(r.liters, 1) + ' L' + (u ? ` (tanque ${u.tank} L)` : '')]);
+      kv.push(['Litros', T.fmtNum(r.liters, 1) + ' L ' + (T.FUEL[r.fuel] || '') + (u ? ` (tanque ${u.tank} L)` : '')]);
+      kv.push(['Tanque', r.full === false ? 'Carga parcial: no calcula rendimiento' : r.perfLiters != null ? `Lleno · ${T.fmtNum(r.perfLiters, 1)} L desde el último llenado (${T.fmtNum(r.perfFrom, k === 'km' ? 0 : 1)} ${k === 'km' ? 'km' : 'h'})` : 'Lleno']);
       kv.push([k === 'km' ? 'Odómetro' : 'Horómetro', `${k === 'km' ? T.fmtNum(r.prevReading, 0) + ' → ' + T.fmtNum(r.reading, 0) + ' km' : T.fmtNum(r.prevReading, 1) + ' → ' + T.fmtNum(r.reading, 1) + ' h'}`]);
       kv.push(['Rendimiento', r.perf != null ? `${T.fmtNum(r.perf)} ${k === 'km' ? 'km/L' : 'L/h'} (esperado ${T.fmtNum(u.min, 1)}–${T.fmtNum(u.max, 1)})` : '—']);
-      if (r.dispatch === 'externa') kv.push(['Monto', `${T.fmtMoney(r.currency, r.amount)} · ${T.METHOD[r.method] || ''}`]);
+      if (r.dispatch === 'externa') kv.push(['Monto', `${T.fmtMoney(r.currency, r.amount)} · ${T.METHOD[r.method] || ''}`], ['Factura N°', r.invoice || '—'], ['Precio por litro', r.liters > 0 ? `${T.fmtMoney(r.currency, r.amount / r.liters)}${r.currency === 'ves' ? ' · equivale a ' + T.fmtUSD(T.eqUsd(db, r) / r.liters) : ''}` : '—']);
+      else kv.push(['Costo del combustible de patio', r.cost != null ? T.fmtUSD(r.cost) : '—']);
       photos = `<div><div class="h3">Evidencia fotográfica</div><div class="photos">
         <figure data-img="tablero"><img src="${T.photoSrc(r.photos.tablero)}" alt=""><figcaption>${k === 'km' ? 'Odómetro' : 'Horómetro'} (tablero)</figcaption></figure>
         <figure data-img="surtidor"><img src="${T.photoSrc(r.photos.surtidor)}" alt=""><figcaption>Surtidor / factura</figcaption></figure></div></div>`;
     }
     if (r.type === 'expense') {
-      kv.push(['Categoría', r.category], ['Monto', T.fmtMoney(r.currency, r.amount)], ['Método', T.METHOD[r.method] || r.method], ['Motivo', r.reason]);
+      kv.push(['Categoría', r.category], ['Factura N°', r.invoice || '—'], ['Monto', T.fmtMoney(r.currency, r.amount) + (r.currency === 'ves' ? ' · equivale a ' + T.fmtUSD(T.eqUsd(db, r)) : '')], ['Método', T.METHOD[r.method] || r.method], ['Motivo', r.reason]);
       photos = `<div><div class="h3">Recibo</div><div class="photos"><figure data-img="photo"><img src="${T.photoSrc(r.photo)}" alt=""><figcaption>Factura / nota de entrega</figcaption></figure></div></div>`;
     }
     if (r.type === 'hse' && r.noUnit) {
@@ -263,6 +268,7 @@
     const d = T.describe(db, r), what = r.type === 'fuel' ? 'la carga de combustible' : r.type === 'expense' ? `el gasto de ${r.category}` : '';
     if (status === 'rechazado') { T.rejectRecord(db, r, me.name); if (reason) r.rejectReason = reason; if (what) T.notify(db, r.driverId, 'rechazo', `Te rechazaron ${what}${d.amount && d.amount !== '—' ? ' de ' + d.amount : ''}${reason ? ': ' + reason : ''}. El monto vuelve a tu saldo.`); }
     else { r.status = status; r.reviewedAt = Date.now(); r.reviewedBy = me.name; if (status === 'aprobado' && what) T.notify(db, r.driverId, 'aprobado', `Te aprobaron ${what}${d.amount && d.amount !== '—' ? ' de ' + d.amount : ''}.`); }
+    T.log(db, me.name, `${status === 'aprobado' ? 'Aprobó' : status === 'rechazado' ? 'Rechazó' : 'Marcó como revisado'}: ${T.TYPE[r.type]} de ${d.driver}${d.amount && d.amount !== '—' ? ' por ' + d.amount : ''}`);
     T.save(db);
     T.toast(status === 'aprobado' ? 'Registro aprobado' : status === 'rechazado' ? 'Registro rechazado. El monto volvió al saldo del chofer.' : 'Marcado como revisado', status === 'rechazado' ? '' : 'ok');
     render(); openDrawer(id);
@@ -285,7 +291,8 @@
     return { onT, pend, sh };
   }
   function renderSaldos(db, el) {
-    const drivers = db.users.filter(u => u.role === 'chofer' && u.active !== false);
+    const hasMoney = u => { const b = db.balances[u.id]; return b && Math.abs(b.usd) + Math.abs(b.ves) + (b.debtUsd || 0) + (b.debtVes || 0) > 0.01; };
+    const drivers = db.users.filter(u => u.role === 'chofer' && (u.active !== false || hasMoney(u) || db.shifts[u.id]));
     const recent = db.records.filter(r => r.type === 'recarga' || r.type === 'cierre').sort((a, b) => b.ts - a.ts).slice(0, 10);
     const sCell = (cur, v) => v < -0.004 ? `<span class="neg-txt">${T.fmtMoney(cur, -v)}<small>la empresa le debe</small></span>` : `<span>${T.fmtMoney(cur, v)}</span>`;
     const pendN = drivers.filter(u => driverState(db, u).pend).length;
@@ -295,10 +302,10 @@
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Chofer</th><th>Asignado</th><th>Gastos aprobados</th><th>Pendiente de revisión</th><th>Deuda anterior</th><th>Saldo</th><th></th></tr></thead><tbody>
       ${drivers.map(u => {
         const a = T.account(db, u.id), st = driverState(db, u), un = st.sh && db.units.find(x => x.id === st.sh.unitId);
-        const badge = st.pend ? '<span class="badge b-amber">Cierre por liquidar</span>' : st.onT ? '<span class="badge b-green">En turno</span>' : '<span class="badge b-gray">Sin turno</span>';
+        const badge = (st.pend ? '<span class="badge b-amber">Cierre por liquidar</span>' : st.onT ? '<span class="badge b-green">En turno</span>' : st.sh ? '<span class="badge b-amber">Guardia abierta · sin checklist hoy</span>' : '<span class="badge b-gray">Sin guardia</span>') + (u.active === false ? ' <span class="badge b-red">Usuario inactivo</span>' : '');
         const zero = Math.abs(a.usd.saldo) + a.usd.deuda + Math.abs(a.ves.saldo) + a.ves.deuda < 0.01;
-        const act = !isAdmin() ? '' : st.onT && !st.pend ? '<span class="hint">En turno</span>' : zero ? '<span class="hint">Al día</span>' : `<button class="btn ${st.pend ? 'btn-primary' : 'btn-outline'} btn-sm" data-liq="${u.id}">Liquidar</button>`;
-        return `<tr style="cursor:default"><td><div class="cell-main">${esc(u.name)}</div><div class="cell-sub">${st.onT && !st.pend ? (un ? esc(un.name) : 'Sin unidad (solo gastos)') : ''}</div>${badge}</td>
+        const act = !isAdmin() ? '' : st.onT && !st.pend ? '<span class="hint">En turno</span>' : (zero && !st.sh) ? '<span class="hint">Al día</span>' : `<button class="btn ${st.pend ? 'btn-primary' : 'btn-outline'} btn-sm" data-liq="${u.id}">Liquidar</button>`;
+        return `<tr style="cursor:default"><td><div class="cell-main">${esc(u.name)}</div><div class="cell-sub">${st.sh && !st.pend ? (un ? esc(un.name) : 'Sin unidad (solo gastos)') : ''}</div>${badge}</td>
           <td class="num">${moneyCell(a.usd.asig, a.ves.asig)}</td><td class="num">${moneyCell(a.usd.apr, a.ves.apr)}</td><td class="num">${moneyCell(a.usd.pend, a.ves.pend)}</td>
           <td class="num"><div class="mc"><span class="${a.usd.deuda > 0 ? 'neg-txt' : ''}">${T.fmtUSD(a.usd.deuda)}</span><span class="${a.ves.deuda > 0 ? 'neg-txt' : ''}">${T.fmtVES(a.ves.deuda)}</span></div></td>
           <td class="num cell-main"><div class="mc">${sCell('usd', a.usd.saldo)}${sCell('ves', a.ves.saldo)}</div></td><td>${act}</td></tr>`;
@@ -312,11 +319,7 @@
           <div class="form-row"><div class="field"><label>Método</label><select class="select" id="rm"><option value="pago_movil">Pago Móvil</option><option value="transferencia">Transferencia</option><option value="efectivo">Efectivo</option></select></div>
           <div class="field"><label id="rrl">Número de referencia</label><input class="input" id="rr" placeholder="Ej. 58210934"></div></div>
           <button class="btn btn-primary btn-block" id="rgo">${ic('plus', 18)} Asignar fondos</button>
-          <div style="border-top:1px dashed var(--border);margin:18px 0 14px"></div>
-          <h2 style="font-size:15px">Alerta de viáticos por día</h2><p class="desc">Avisa cuando un chofer pase este monto en viáticos en un día. No lo bloquea. Deja en 0 para desactivar.</p>
-          <div class="form-row"><div class="field"><label>Límite en $</label><input class="input" id="vlu" inputmode="decimal" value="${(db.viatLimit || {}).usd || 0}"></div>
-          <div class="field"><label>Límite en Bs.</label><input class="input" id="vlv" inputmode="decimal" value="${(db.viatLimit || {}).ves || 0}"></div></div>
-          <button class="btn btn-outline btn-block" id="vlgo">Guardar límite</button>` : adminOnly('Solo el administrador puede asignar dinero, liquidar guardias y cambiar el límite de viáticos.')}</div>
+          <p class="hint" style="margin-top:12px">La tasa de cambio y la alerta de viáticos se ajustan en Configuración.</p>` : adminOnly('Solo el administrador puede asignar dinero y liquidar guardias.')}</div>
         <div class="card panel-card"><h2>Movimientos de caja recientes</h2><p class="desc">Asignaciones de fondos y cierres de guardia. Toca uno para ver el detalle.</p>
           ${recent.length ? recent.map(r => { const d = T.describe(db, r); return `<div class="mov" data-open="${r.id}"><div><b style="font-size:14px">${T.TYPE[r.type]} · ${esc(d.driver)}</b><div class="hint">${esc(d.detail)} · ${isToday(r.ts) ? 'Hoy' : T.fmtDate(r.ts)} ${T.fmtTime(r.ts)}</div></div><div style="text-align:right">${r.type === 'recarga' ? `<b class="num" style="color:var(--green)">${esc(d.amount)}</b>` : T.statusBadge(r)}</div></div>`; }).join('') : '<div class="hint">Aún no hay movimientos.</div>'}
         </div>
@@ -332,14 +335,10 @@
       if (!ref) return T.toast($('#rm').value === 'efectivo' ? 'Indica el número de recibo' : 'Indica el número de referencia', 'err');
       const db2 = T.load(), cur = $('#rc').value, did = $('#rd').value;
       T.applyRecord(db2, { id: T.uid(), type: 'recarga', status: 'aplicado', driverId: did, currency: cur, amount: a, method: $('#rm').value, ref, ts: Date.now(), by: me.name });
+      T.log(db2, me.name, `Asignó ${T.fmtMoney(cur, a)} a ${(db2.users.find(x => x.id === did) || {}).name} (${T.METHOD[$('#rm').value]} · ${ref})`);
       T.notify(db2, did, 'recarga', `Te asignaron ${T.fmtMoney(cur, a)} (${T.METHOD[$('#rm').value]} · ${ref}).`);
       T.save(db2); seen.add(db2.records[db2.records.length - 1].id);
       T.toast(`Fondos asignados: ${T.fmtMoney(cur, a)}`, 'ok'); render();
-    };
-    $('#vlgo').onclick = () => {
-      const n = v => { const x = Number(String(v).replace(',', '.')); return x > 0 ? x : 0; };
-      const db2 = T.load(); db2.viatLimit = { usd: n($('#vlu').value), ves: n($('#vlv').value) }; T.save(db2);
-      T.toast('Límite de viáticos guardado', 'ok'); render();
     };
   }
   function askLiquidate(driverId) {
@@ -347,12 +346,16 @@
     const db = T.load(), u = db.users.find(x => x.id === driverId), b = db.balances[driverId] || { usd: 0, ves: 0 };
     const st = driverState(db, u);
     if (st.onT && !st.pend) return T.toast('El chofer está en turno. Debe solicitar el cierre desde su app.', 'err');
+    const pendN = db.records.filter(r => r.driverId === driverId && r.status === 'pendiente' && (r.type === 'expense' || (r.type === 'fuel' && r.dispatch === 'externa'))).length;
+    if (pendN) return showInfo('Todavía no se puede liquidar', `<b>${esc(u.name)}</b> tiene <b>${pendN}</b> gasto${pendN === 1 ? '' : 's'} pendiente${pendN === 1 ? '' : 's'} de revisión. Apruébalo${pendN === 1 ? '' : 's'} o recházalo${pendN === 1 ? '' : 's'} primero en Monitoreo: si se rechaza después de liquidar, el paz y salvo quedaría mal.`);
+    const forced = st.sh && !st.pend, fu = forced && db.units.find(x => x.id === st.sh.unitId);
     const E = { usd: +(b.usd + (b.debtUsd || 0)).toFixed(2), ves: +(b.ves + (b.debtVes || 0)).toFixed(2) };
     const row = (c, lbl) => `<div class="liq-row"><div class="liq-h"><b>${lbl}</b><span>${E[c] >= 0 ? 'Debe entregar' : 'La empresa le paga'} <b>${T.fmtMoney(c, Math.abs(E[c]))}</b></span></div>
       <div class="field" style="margin:8px 0 0"><label>${E[c] >= 0 ? 'Monto recibido en caja' : 'Monto pagado al chofer'}</label><input class="input" data-rc="${c}" inputmode="decimal" value="${Math.abs(E[c])}"></div><div class="hint" data-df="${c}"></div></div>`;
     const o = document.createElement('div'); o.className = 'overlay';
     o.innerHTML = `<div class="card modal" style="max-width:480px"><h3>Liquidar guardia · ${esc(u.name)}</h3>
       <p class="muted" style="margin-bottom:12px">Registra lo que se recibió o pagó de verdad. Si falta dinero, la diferencia pasa como deuda a su próxima guardia.</p>
+      ${forced ? `<div class="alert-box" style="margin-bottom:8px">${ic('alert', 18)}<span>El chofer no solicitó el cierre desde su app. Al liquidar, la oficina cierra su guardia${fu ? ` y libera la unidad ${esc(fu.name)} sin lectura final ni firma de entrega` : ''}.</span></div>` : ''}
       ${row('usd', 'Dólares')}${row('ves', 'Bolívares')}
       <div style="display:flex;gap:10px;margin-top:14px"><button class="btn btn-outline" style="flex:1" id="lx">Cancelar</button><button class="btn btn-primary" style="flex:1" id="lok">Liquidar y generar paz y salvo</button></div></div>`;
     document.body.appendChild(o);
@@ -367,7 +370,10 @@
     o.querySelector('#lok').onclick = () => {
       const gu = val('usd'), gv = val('ves'); if (isNaN(gu) || isNaN(gv)) return T.toast('Revisa los montos', 'err');
       o.remove();
-      const db2 = T.load(), r = T.liquidate(db2, driverId, gu, gv, me.name); T.save(db2); seen.add(r.id);
+      const db2 = T.load(), r = T.liquidate(db2, driverId, gu, gv, me.name);
+      if (forced) { delete db2.shifts[driverId]; r.forced = true; }
+      T.log(db2, me.name, `Liquidó la guardia de ${u.name}${forced ? ' (cierre hecho por la oficina)' : ''}: recibió/pagó ${T.fmtUSD(gu)} y ${T.fmtVES(gv)}${r.liq.debtUsd > 0 || r.liq.debtVes > 0 ? ', quedó deuda' : ''}`);
+      T.save(db2); seen.add(r.id);
       T.toast('Guardia liquidada. Se descargó el comprobante.', 'ok'); render();
       pazPDF(db2, r.id);
     };
@@ -474,13 +480,13 @@
           <div><span>Última cisterna</span><b>${t.lastCis ? `${T.fmtNum(t.lastCis.liters, 0)} L · ${T.fmtDate(t.lastCis.ts)}` : '—'}</b></div>
           <div><span>Última medición con varilla</span><b>${t.lastMed ? T.fmtDate(t.lastMed.ts) : '—'}${t.medDue ? ' <span class="badge b-amber">Pendiente</span>' : ''}</b></div>
           <div><span>Resultado de la medición</span><b class="${t.short ? 'neg-txt' : ''}">${!t.lastMed ? '—' : t.short ? `Faltan ${T.fmtNum(-t.lastMed.diff, 0)} L` : 'Cuadra con el sistema'}</b></div></div>
-        ${log.length ? `<div class="tank-log">${log.map(e => `<div class="mov" ${e.photo ? `data-guia="${e.id}"` : ''}><div><b style="font-size:13.5px">${e.type === 'cisterna' ? `Cisterna recibida · ${T.fmtNum(e.liters, 0)} L` : `Medición · ${T.fmtNum(e.liters, 0)} L medidos`}</b><div class="hint">${T.fmtDateTime(e.ts)} · ${esc(e.by || '')}${e.guia ? ' · Guía ' + esc(e.guia) : ''}${e.type === 'medicion' && e.expected != null ? ` · sistema decía ${T.fmtNum(e.expected, 0)} L` : ''}${e.photo ? ' · ver foto' : ''}</div></div>
+        ${log.length ? `<div class="tank-log">${log.map(e => `<div class="mov" ${e.photo ? `data-guia="${e.id}"` : ''}><div><b style="font-size:13.5px">${e.type === 'cisterna' ? `Cisterna recibida · ${T.fmtNum(e.liters, 0)} L` : `Medición · ${T.fmtNum(e.liters, 0)} L medidos`}</b><div class="hint">${T.fmtDateTime(e.ts)} · ${esc(e.by || '')}${e.guia ? ' · Guía ' + esc(e.guia) : ''}${e.costUsd ? ' · ' + T.fmtUSD(e.costUsd) + ' (' + T.fmtUSD(e.costUsd / e.liters) + '/L)' : ''}${e.type === 'medicion' && e.expected != null ? ` · sistema decía ${T.fmtNum(e.expected, 0)} L` : ''}${e.photo ? ' · ver foto' : ''}</div></div>
           ${e.type === 'medicion' ? (e.short ? `<span class="badge b-red">Faltante ${T.fmtNum(-e.diff, 0)} L</span>` : `<span class="badge b-green">Cuadra</span>`) : '<span class="badge b-blue">Entrada</span>'}</div>`).join('')}</div>` : ''}
         ${adm ? '' : adminOnly('Las cisternas y mediciones las registra el administrador.')}</div>
       <div class="card tbl-wrap no-max"><table class="tbl"><thead><tr><th>Unidad</th><th>Lectura y rendimiento</th><th>Mantenimiento</th><th>Documentos</th><th>Certificaciones requeridas</th>${adm ? '<th></th>' : ''}</tr></thead><tbody>
       ${db.units.map(u => {
         const f = db.records.filter(r => r.type === 'fuel' && r.unitId === u.id && r.ts >= since && r.status !== 'rechazado');
-        return `<tr style="cursor:default"><td><div class="cell-main">${esc(u.name)}</div><div class="cell-sub">${esc(u.plate)} · ${T.FUEL[u.fuel] || '—'} · tanque ${u.tank} L</div></td>
+        return `<tr style="cursor:default"><td><div class="cell-main">${esc(u.name)}</div><div class="cell-sub">${esc(u.plate)} · ${T.FUEL[u.fuel] || '—'} · tanque ${u.tank} L</div>${u.out ? '<span class="badge b-red">Fuera de servicio</span>' : ''}</td>
           <td class="num"><div class="cell-main">${u.kind === 'km' ? T.fmtNum(u.last, 0) + ' km' : T.fmtNum(u.last, 1) + ' h'}</div><div class="cell-sub">Esperado ${T.fmtNum(u.min, 1)}–${T.fmtNum(u.max, 1)} ${u.kind === 'km' ? 'km/L' : 'L/h'} · ${f.length} carga${f.length === 1 ? '' : 's'} en 30 días</div></td>
           <td>${maintCell(u)}</td><td><div class="badges">${docBadges(u)}</div></td><td><div class="badges">${reqs(u)}</div></td>
           ${adm ? `<td><button class="btn btn-outline btn-sm" data-edit-unit="${u.id}">Editar</button></td>` : ''}</tr>`;
@@ -490,7 +496,9 @@
     if (!adm) return;
     el.querySelectorAll('[data-svc]').forEach(b => b.onclick = () => {
       const db2 = T.load(), u = db2.units.find(x => x.id === b.dataset.svc); if (!u) return;
-      u.lastSvc = u.last; u.svcAt = Date.now(); T.save(db2);
+      u.lastSvc = u.last; u.svcAt = Date.now();
+      (db2.maint = db2.maint || []).push({ id: T.uid(), unitId: u.id, ts: Date.now(), reading: u.last, by: me.name, note: 'Servicio preventivo' });
+      T.log(db2, me.name, `Registró servicio de mantenimiento de ${u.name} a las ${T.fmtNum(u.last, u.kind === 'h' ? 1 : 0)} ${u.kind === 'h' ? 'h' : 'km'}`); T.save(db2);
       T.toast(`Servicio registrado para ${u.name}. Próximo a las ${T.fmtNum(u.last + u.svc, 0)} ${u.kind === 'h' ? 'h' : 'km'}.`, 'ok'); render();
     });
     el.querySelectorAll('[data-edit-unit]').forEach(b => b.onclick = () => unitModal(b.dataset.editUnit));
@@ -504,7 +512,9 @@
     o.innerHTML = `<div class="card modal" style="max-width:460px"><h3>${cis ? 'Llegada de cisterna' : 'Medición del tanque con varilla'}</h3>
       <p class="muted" style="margin-bottom:12px">${cis ? 'Los litros se suman al nivel del tanque.' : `Según el sistema, el tanque debería tener <b>${T.fmtNum(lv, 0)} L</b>. Anota lo que marca la varilla.`}</p>
       <div class="field"><label>${cis ? 'Litros recibidos' : 'Litros medidos'}</label><input class="input" id="tl" inputmode="decimal"></div>
-      ${cis ? `<div class="field"><label>Número de guía de despacho</label><input class="input" id="tg" placeholder="Ej. GD-004513"></div>
+      ${cis ? `<div class="form-row"><div class="field"><label>Número de guía de despacho</label><input class="input" id="tg" placeholder="Ej. GD-004513"></div>
+        <div class="field"><label>Costo total de la cisterna ($)</label><input class="input" id="tc" inputmode="decimal" placeholder="Ej. 6000"></div></div>
+      <p class="hint" style="margin:-4px 0 12px">Con el costo se calcula el precio por litro del patio, para el costo por km y por proyecto. Precio actual: ${T.fmtUSD(db.tank.price || 0)}/L.</p>
       <button class="btn btn-outline btn-block" id="tph" style="margin-bottom:12px">${ic('camera', 18)} Tomar foto de la guía</button>` : '<div class="hint" id="tdf" style="margin-bottom:12px"></div>'}
       <div style="display:flex;gap:10px"><button class="btn btn-outline" style="flex:1" id="tx">Cancelar</button><button class="btn btn-primary" style="flex:1" id="tok">Guardar</button></div></div>`;
     document.body.appendChild(o);
@@ -522,8 +532,10 @@
       if (cis) {
         const g = o.querySelector('#tg').value.trim(); if (!g) return T.toast('Indica el número de guía', 'err'); if (!photo) return T.toast('Falta la foto de la guía', 'err');
         if (T.tankLevel(db2) + v > db2.tank.cap) return T.toast(`No cabe: el tanque quedaría por encima de su capacidad (${T.fmtNum(db2.tank.cap, 0)} L)`, 'err');
-        T.tankEvent(db2, { type: 'cisterna', ts: Date.now(), liters: v, guia: g, photo, by: me.name });
-      } else T.tankEvent(db2, { type: 'medicion', ts: Date.now(), liters: v, by: me.name });
+        const cost = Number(String(o.querySelector('#tc').value).replace(',', '.')); if (!(cost > 0)) return T.toast('Indica el costo total de la cisterna', 'err');
+        T.tankEvent(db2, { type: 'cisterna', ts: Date.now(), liters: v, costUsd: cost, guia: g, photo, by: me.name });
+        T.log(db2, me.name, `Registró una cisterna de ${T.fmtNum(v, 0)} L por ${T.fmtUSD(cost)} (guía ${g})`);
+      } else { const e = T.tankEvent(db2, { type: 'medicion', ts: Date.now(), liters: v, by: me.name }); T.log(db2, me.name, `Midió el tanque: ${T.fmtNum(v, 0)} L (el sistema decía ${T.fmtNum(e.expected, 0)} L)`); }
       T.save(db2); o.remove(); T.toast(cis ? 'Cisterna registrada' : 'Medición registrada', 'ok'); render();
     };
   }
@@ -539,10 +551,13 @@
       <div class="form-row"><div class="field"><label>Capacidad del tanque (L)</label><input class="input" id="ut" inputmode="decimal" value="${u.tank}"></div><div class="field"><label>Lectura actual</label><input class="input" id="ul" inputmode="decimal" value="${u.last}" ${id ? 'disabled' : ''}></div></div>
       <div class="form-row"><div class="field"><label>Rendimiento mínimo</label><input class="input" id="umin" inputmode="decimal" value="${u.min}" placeholder="km/L o L/h"></div><div class="field"><label>Rendimiento máximo</label><input class="input" id="umax" inputmode="decimal" value="${u.max}"></div></div>
       <div class="form-row"><div class="field"><label>Mantenimiento cada (km u horas)</label><input class="input" id="usvc" inputmode="decimal" value="${u.svc || ''}"></div><div class="field"><label>Lectura del último servicio</label><input class="input" id="ulsvc" inputmode="decimal" value="${u.lastSvc ?? ''}"></div></div>
+      <label class="chk-line" style="margin:2px 0 8px"><input type="checkbox" id="uout" ${u.out ? 'checked' : ''}> Fuera de servicio (taller, avería): nadie puede tomarla</label>
+      <div class="field ${u.out ? '' : 'hidden'}" id="uoutw"><input class="input" id="uoutn" value="${esc(u.outNote || '')}" placeholder="Motivo. Ej. en taller por caja de cambios"></div>
       <div class="h3" style="margin-top:6px">Certificaciones que se necesitan para operarla</div>
       <div class="chk-grid">${db.certCatalog.map(c => `<label class="chk-line"><input type="checkbox" data-req="${c.id}" ${(u.req || []).includes(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('')}</div>
       <div class="h3" style="margin-top:10px">Documentos de la unidad y vencimiento</div><div id="docs">${docRows()}</div>
       <button class="btn btn-outline btn-sm" id="dadd" style="margin-bottom:14px">${ic('plus', 16)} Agregar documento</button>
+      ${id ? `<div class="h3">Historial de mantenimiento</div><div style="margin-bottom:14px">${(db.maint || []).filter(m => m.unitId === id).sort((a, b) => b.ts - a.ts).map(m => `<div class="hint" style="padding:4px 0">${T.fmtDate(m.ts)} · ${T.fmtNum(m.reading, u.kind === 'h' ? 1 : 0)} ${u.kind === 'h' ? 'h' : 'km'} · ${esc(m.note || 'Servicio')} · ${esc(m.by || '')}</div>`).join('') || '<div class="hint">Sin servicios registrados en el sistema.</div>'}</div>` : ''}
       <div style="display:flex;gap:10px"><button class="btn btn-outline" style="flex:1" id="ux">Cancelar</button><button class="btn btn-primary" style="flex:1" id="uok">Guardar</button></div></div>`;
     document.body.appendChild(o);
     const bindDocs = () => {
@@ -551,6 +566,7 @@
       o.querySelectorAll('[data-dx]').forEach(b => b.onclick = () => { docs.splice(+b.dataset.dx, 1); o.querySelector('#docs').innerHTML = docRows(); bindDocs(); });
     };
     bindDocs();
+    o.querySelector('#uout').onchange = e => o.querySelector('#uoutw').classList.toggle('hidden', !e.target.checked);
     o.querySelector('#dadd').onclick = () => { docs.push({ name: '', exp: '' }); o.querySelector('#docs').innerHTML = docRows(); bindDocs(); };
     o.querySelector('#ux').onclick = () => o.remove();
     o.querySelector('#uok').onclick = () => {
@@ -560,10 +576,13 @@
       const dd = docs.filter(d => d.name.trim()); if (dd.some(d => !d.exp)) return T.toast('Indica la fecha de vencimiento de cada documento', 'err');
       const svc = n('#usvc'), lsvc = n('#ulsvc');
       const db2 = T.load();
-      const data = { name, plate, fuel: o.querySelector('#uf').value, tank, min, max, req: [...o.querySelectorAll('[data-req]:checked')].map(c => c.dataset.req), docs: dd.map(d => ({ name: d.name.trim(), exp: d.exp })) };
+      const out = o.querySelector('#uout').checked;
+      if (out && id && Object.values(db2.shifts).some(sh => sh && sh.unitId === id)) T.toast('Ojo: la unidad está asignada a un chofer. Quedará bloqueada en su próximo checklist.', '', 5000);
+      const data = { name, plate, fuel: o.querySelector('#uf').value, tank, min, max, out, outNote: out ? o.querySelector('#uoutn').value.trim() : '', req: [...o.querySelectorAll('[data-req]:checked')].map(c => c.dataset.req), docs: dd.map(d => ({ name: d.name.trim(), exp: d.exp })) };
       if (svc > 0) { data.svc = svc; data.lastSvc = lsvc >= 0 ? lsvc : last; } 
       if (id) { const x = db2.units.find(y => y.id === id); Object.assign(x, data); if (!(svc > 0)) { delete x.svc; delete x.lastSvc; } }
-      else db2.units.push(Object.assign({ id: 'U' + T.uid(), kind: o.querySelector('#uk').value, last, lastTs: Date.now() }, data));
+      else db2.units.push(Object.assign({ id: 'U' + T.uid(), kind: o.querySelector('#uk').value, last, lastTs: Date.now(), lastFull: last, acc: 0 }, data));
+      T.log(db2, me.name, `${id ? 'Editó' : 'Registró'} la unidad ${name} (tanque ${tank} L, rendimiento ${min}–${max}${out ? ', fuera de servicio' : ''})`);
       T.save(db2); o.remove(); T.toast(id ? 'Unidad actualizada' : 'Unidad registrada. Ya aparece en la app de los choferes.', 'ok'); render();
     };
   }
@@ -582,26 +601,21 @@
         <td>${u.active === false ? '<span class="badge b-gray">Inactivo</span>' : '<span class="badge b-green">Activo</span>'}</td>
         <td><div class="row-btns"><button class="btn btn-outline btn-sm" data-ue="${u.id}">Editar</button>${u.id !== me.id ? `<button class="btn btn-outline btn-sm" data-up="${u.id}">Nueva clave</button><button class="btn btn-outline btn-sm" data-ua="${u.id}">${u.active === false ? 'Activar' : 'Desactivar'}</button>` : ''}</div></td></tr>`).join('')}
       </tbody></table></div>
-      <div class="card panel-card" style="max-width:760px"><h2>Catálogo de certificaciones</h2><p class="desc">Se asignan a cada chofer con su vencimiento, y a cada unidad como requisito para operarla.</p>
-        <div class="badges" style="margin-bottom:14px">${db.certCatalog.map(c => { const nU = db.units.filter(u => (u.req || []).includes(c.id)).length, nP = db.users.filter(u => u.certs && u.certs[c.id]).length; return `<span class="badge b-gray">${esc(c.name)} · ${nP} persona${nP === 1 ? '' : 's'} · ${nU} unidad${nU === 1 ? '' : 'es'}</span>`; }).join(' ')}</div>
-        <div class="form-row"><div class="field"><input class="input" id="cnew" placeholder="Ej. Transporte de materiales peligrosos"></div><button class="btn btn-outline" id="cadd" style="align-self:flex-start">${ic('plus', 16)} Agregar</button></div></div>`;
+      <p class="hint">El catálogo de certificaciones y los centros de costo se administran en Configuración.</p>`;
     $('#unewu').onclick = () => userModal(null);
     el.querySelectorAll('[data-ue]').forEach(b => b.onclick = () => userModal(b.dataset.ue));
     el.querySelectorAll('[data-up]').forEach(b => b.onclick = () => {
       const db2 = T.load(), u = db2.users.find(x => x.id === b.dataset.up), p = String(Math.floor(1000 + Math.random() * 9000));
-      u.pass = p; u.tempPass = true; T.save(db2); render();
-      showInfo('Clave restablecida', `La nueva clave temporal de <b>${esc(u.name)}</b> es <b class="big-code">${p}</b>Entrégasela en persona o por WhatsApp. En la versión real se le pedirá cambiarla al entrar.`);
+      u.pass = p; u.tempPass = true; T.log(db2, me.name, `Restableció la clave de ${u.name}`); T.save(db2); render();
+      showInfo('Clave restablecida', `La nueva clave temporal de <b>${esc(u.name)}</b> es <b class="big-code">${p}</b>Entrégasela en persona o por WhatsApp. La app le pedirá crear una clave propia al entrar.`);
     });
     el.querySelectorAll('[data-ua]').forEach(b => b.onclick = () => {
       const db2 = T.load(), u = db2.users.find(x => x.id === b.dataset.ua); u.active = u.active === false;
-      if (!u.active && db2.shifts[u.id]) T.toast(`${u.name} tenía un turno abierto: queda bloqueado para nuevos registros.`, '');
+      const bb = db2.balances[u.id], money = bb && Math.abs(bb.usd) + Math.abs(bb.ves) + (bb.debtUsd || 0) + (bb.debtVes || 0) > 0.01;
+      if (!u.active && (money || db2.shifts[u.id])) setTimeout(() => showInfo('Usuario desactivado con cuentas abiertas', `<b>${esc(u.name)}</b> todavía tiene ${money ? 'saldo o deuda sin liquidar' : ''}${money && db2.shifts[u.id] ? ' y ' : ''}${db2.shifts[u.id] ? 'una guardia abierta' : ''}. Sigue apareciendo en Saldos y liquidación hasta que lo liquides.`), 50);
+      T.log(db2, me.name, `${u.active ? 'Activó' : 'Desactivó'} al usuario ${u.name}`);
       T.save(db2); T.toast(u.active ? `${u.name} activado` : `${u.name} desactivado. Su historial se conserva.`, 'ok'); render();
     });
-    $('#cadd').onclick = () => {
-      const nm = $('#cnew').value.trim(); if (!nm) return T.toast('Escribe el nombre de la certificación', 'err');
-      const db2 = T.load(); if (db2.certCatalog.some(c => c.name.toLowerCase() === nm.toLowerCase())) return T.toast('Esa certificación ya existe', 'err');
-      db2.certCatalog.push({ id: 'C' + T.uid(), name: nm }); T.save(db2); T.toast('Certificación agregada', 'ok'); render();
-    };
   }
   function showInfo(title, html) {
     const o = document.createElement('div'); o.className = 'overlay';
@@ -638,9 +652,91 @@
       let pass = null;
       if (id) Object.assign(db2.users.find(x => x.id === id), data);
       else { pass = String(Math.floor(1000 + Math.random() * 9000)); const nid = (role === 'chofer' ? 'd' : 's') + T.uid(); db2.users.push(Object.assign({ id: nid, user, pass, tempPass: true, active: true }, data)); if (role === 'chofer') db2.balances[nid] = { usd: 0, ves: 0, debtUsd: 0, debtVes: 0, since: 0 }; }
+      T.log(db2, me.name, `${id ? 'Editó' : 'Creó'} al usuario ${name} (${T.ROLE[role]})`);
       T.save(db2); o.remove(); render();
-      if (pass) showInfo('Usuario creado', `<b>${esc(name)}</b> ya puede entrar ${role === 'chofer' ? 'a la app del teléfono' : 'al panel web'} con el usuario <b>${esc(user)}</b> y la clave temporal <b class="big-code">${pass}</b>`);
+      if (pass) showInfo('Usuario creado', `<b>${esc(name)}</b> ya puede entrar ${role === 'chofer' ? 'a la app del teléfono' : 'al panel web'} con el usuario <b>${esc(user)}</b> y la clave temporal <b class="big-code">${pass}</b>Al entrar se le pedirá crear una clave propia.`);
       else T.toast('Usuario actualizado', 'ok');
+    };
+  }
+
+  /* ---------- Configuración ---------- */
+  function renderConfig(db, el) {
+    const audit = (db.audit || []).slice().sort((a, b) => b.ts - a.ts).slice(0, 40);
+    el.innerHTML = `
+      <div class="card"><div class="panel-card" style="padding-bottom:0;display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap"><div><h2>Centros de costo / proyectos / taladros</h2><p class="desc" style="margin-bottom:6px">Son las opciones que el chofer elige al cargar combustible o registrar un gasto. Los inactivos dejan de aparecer en la app, pero conservan su historial.</p></div><button class="btn btn-primary btn-sm" id="pnew">${ic('plus', 16)} Nuevo centro de costo</button></div>
+      <div class="tbl-wrap no-max"><table class="tbl"><thead><tr><th>Nombre</th><th>Zona</th><th>Registros</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${db.projects.map(p => `<tr style="cursor:default" class="${p.active === false ? 'row-off' : ''}"><td class="cell-main">${esc(p.name)}</td><td>${esc(p.area || '—')}</td><td class="num">${db.records.filter(r => r.projectId === p.id).length}</td>
+        <td>${p.active === false ? '<span class="badge b-gray">Inactivo</span>' : '<span class="badge b-green">Activo</span>'}</td>
+        <td><div class="row-btns"><button class="btn btn-outline btn-sm" data-pe="${p.id}">Editar</button><button class="btn btn-outline btn-sm" data-pa="${p.id}">${p.active === false ? 'Activar' : 'Desactivar'}</button></div></td></tr>`).join('')}
+      </tbody></table></div></div>
+      <div class="grid2">
+        <div class="card panel-card"><h2>Controles y alertas</h2><p class="desc">Valores con los que el sistema calcula las alertas automáticas.</p>
+          <div class="form-row"><div class="field"><label>Tasa de cambio (Bs. por $)</label><input class="input" id="krate" inputmode="decimal" value="${db.rate}"></div>
+            <div class="field"><label>Alerta de viáticos por día (equiv. $)</label><input class="input" id="kviat" inputmode="decimal" value="${db.viatLimitEq || 0}"></div></div>
+          <div class="form-row"><div class="field"><label>Precio mínimo por litro ($)</label><input class="input" id="kpmin" inputmode="decimal" value="${db.priceRange.min}"></div>
+            <div class="field"><label>Precio máximo por litro ($)</label><input class="input" id="kpmax" inputmode="decimal" value="${db.priceRange.max}"></div></div>
+          <div class="form-row"><div class="field"><label>Velocidad máxima para km imposibles (km/h)</label><input class="input" id="kkmh" inputmode="decimal" value="${db.maxKmh}"></div>
+            <div class="field"><label>Capacidad del tanque del patio (L)</label><input class="input" id="kcap" inputmode="decimal" value="${db.tank.cap}"></div></div>
+          <p class="hint" style="margin-bottom:12px">La tasa se guarda en cada registro al momento de hacerlo: cambiarla no altera el historial. La alerta de viáticos suma dólares y bolívares; en 0 queda desactivada.</p>
+          <button class="btn btn-primary btn-block" id="kgo">Guardar controles</button></div>
+        <div class="card panel-card"><h2>Catálogo de certificaciones</h2><p class="desc">Se asignan a cada chofer con su vencimiento, y a cada unidad como requisito para operarla.</p>
+          <div class="badges" style="margin-bottom:14px">${db.certCatalog.map(c => { const nU = db.units.filter(u => (u.req || []).includes(c.id)).length, nP = db.users.filter(u => u.certs && u.certs[c.id]).length; return `<span class="badge b-gray">${esc(c.name)} · ${nP} persona${nP === 1 ? '' : 's'} · ${nU} unidad${nU === 1 ? '' : 'es'}${(c.covers || []).length ? ' · cubre ' + c.covers.map(x => esc(T.certName(db, x))).join(', ') : ''}</span>`; }).join(' ')}</div>
+          <div class="field"><label>Nueva certificación</label><input class="input" id="cnew" placeholder="Ej. Transporte de materiales peligrosos"></div>
+          <div class="field"><label>También cubre a (opcional)</label><select class="select" id="ccov"><option value="">Ninguna</option>${db.certCatalog.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select><span class="hint">Ej. la licencia de 5to grado cubre a la de 3er grado.</span></div>
+          <button class="btn btn-outline btn-block" id="cadd">${ic('plus', 16)} Agregar certificación</button></div>
+      </div>
+      <div class="card panel-card"><h2>Bitácora de cambios</h2><p class="desc">Quién cambió qué y cuándo: usuarios, unidades, controles, tanque, fondos y liquidaciones.</p>
+        ${audit.length ? audit.map(a => `<div class="mov" style="cursor:default"><div><b style="font-size:13.5px">${esc(a.text)}</b><div class="hint">${esc(a.by)} · ${T.fmtDateTime(a.ts)}</div></div></div>`).join('') : '<div class="hint">Aún no hay cambios registrados.</div>'}</div>`;
+    $('#pnew').onclick = () => projModal(null);
+    el.querySelectorAll('[data-pe]').forEach(b => b.onclick = () => projModal(b.dataset.pe));
+    el.querySelectorAll('[data-pa]').forEach(b => b.onclick = () => {
+      const db2 = T.load(), p = db2.projects.find(x => x.id === b.dataset.pa);
+      if (p.active !== false && db2.projects.filter(x => x.active !== false).length === 1) return T.toast('Debe quedar al menos un centro de costo activo', 'err');
+      p.active = p.active === false; T.log(db2, me.name, `${p.active ? 'Activó' : 'Desactivó'} el centro de costo ${p.name}`); T.save(db2); render();
+    });
+    $('#kgo').onclick = () => {
+      const n = s => Number(String($(s).value).replace(',', '.'));
+      const rate = n('#krate'), viat = n('#kviat'), pmin = n('#kpmin'), pmax = n('#kpmax'), kmh = n('#kkmh'), cap = n('#kcap');
+      if (!(rate > 0) || !(viat >= 0) || !(pmin > 0) || !(pmax > pmin) || !(kmh > 0) || !(cap > 0)) return T.toast('Revisa los valores (el precio máximo debe ser mayor al mínimo)', 'err');
+      const db2 = T.load();
+      if (cap < T.tankLevel(db2)) return T.toast('La capacidad no puede ser menor al nivel actual del tanque', 'err');
+      const ch = [];
+      if (db2.rate !== rate) ch.push(`tasa ${db2.rate} → ${rate} Bs./$`); if ((db2.viatLimitEq || 0) !== viat) ch.push(`alerta de viáticos $${db2.viatLimitEq || 0} → $${viat}`);
+      if (db2.priceRange.min !== pmin || db2.priceRange.max !== pmax) ch.push(`precio por litro $${pmin}–$${pmax}`); if (db2.maxKmh !== kmh) ch.push(`velocidad máxima ${kmh} km/h`); if (db2.tank.cap !== cap) ch.push(`capacidad del tanque ${cap} L`);
+      db2.rate = rate; db2.viatLimitEq = viat; db2.priceRange = { min: pmin, max: pmax }; db2.maxKmh = kmh; db2.tank.cap = cap;
+      if (ch.length) T.log(db2, me.name, 'Cambió controles: ' + ch.join('; '));
+      T.save(db2); T.toast('Controles guardados', 'ok'); render();
+    };
+    $('#cadd').onclick = () => {
+      const nm = $('#cnew').value.trim(); if (!nm) return T.toast('Escribe el nombre de la certificación', 'err');
+      const db2 = T.load(); if (db2.certCatalog.some(c => c.name.toLowerCase() === nm.toLowerCase())) return T.toast('Esa certificación ya existe', 'err');
+      const cv = $('#ccov').value; db2.certCatalog.push(Object.assign({ id: 'C' + T.uid(), name: nm }, cv ? { covers: [cv] } : {}));
+      T.log(db2, me.name, `Agregó la certificación ${nm}`); T.save(db2); T.toast('Certificación agregada', 'ok'); render();
+    };
+  }
+  function projModal(id) {
+    const db = T.load(), p = id ? db.projects.find(x => x.id === id) : { name: '', area: '', lat: '', lng: '' };
+    const o = document.createElement('div'); o.className = 'overlay';
+    o.innerHTML = `<div class="card modal" style="max-width:500px"><h3>${id ? 'Editar centro de costo' : 'Nuevo centro de costo'}</h3>
+      <div class="field"><label>Nombre</label><input class="input" id="pn" value="${esc(p.name)}" placeholder="Ej. Taladro PDV-204 o Macolla 7"></div>
+      <div class="field"><label>Zona</label><input class="input" id="pz" value="${esc(p.area || '')}" placeholder="Ej. Anaco"></div>
+      <div class="form-row"><div class="field"><label>Latitud (opcional)</label><input class="input" id="pla" inputmode="decimal" value="${p.lat ?? ''}" placeholder="9.4012"></div><div class="field"><label>Longitud (opcional)</label><input class="input" id="pln" inputmode="decimal" value="${p.lng ?? ''}" placeholder="-64.3851"></div></div>
+      <p class="hint" style="margin-bottom:12px">La ubicación sirve de referencia en el mapa. Si la dejas vacía se usa la de la base.</p>
+      <div style="display:flex;gap:10px"><button class="btn btn-outline" style="flex:1" id="px">Cancelar</button><button class="btn btn-primary" style="flex:1" id="pok">Guardar</button></div></div>`;
+    document.body.appendChild(o);
+    o.querySelector('#px').onclick = () => o.remove();
+    o.querySelector('#pok').onclick = () => {
+      const name = o.querySelector('#pn').value.trim(), area = o.querySelector('#pz').value.trim();
+      if (!name) return T.toast('Indica el nombre', 'err');
+      const db2 = T.load();
+      if (db2.projects.some(x => x.id !== id && x.name.toLowerCase() === name.toLowerCase())) return T.toast('Ya existe un centro de costo con ese nombre', 'err');
+      const num = s => { const v = o.querySelector(s).value.trim(); return v === '' ? null : Number(v.replace(',', '.')); };
+      let lat = num('#pla'), lng = num('#pln');
+      if ((lat != null && !(Math.abs(lat) <= 90)) || (lng != null && !(Math.abs(lng) <= 180))) return T.toast('Coordenadas inválidas', 'err');
+      if (lat == null || lng == null) { lat = db2.patio.lat; lng = db2.patio.lng; }
+      if (id) { Object.assign(db2.projects.find(x => x.id === id), { name, area, lat, lng }); T.log(db2, me.name, `Editó el centro de costo ${name}`); }
+      else { db2.projects.push({ id: 'P' + T.uid(), name, area, lat, lng, active: true }); T.log(db2, me.name, `Creó el centro de costo ${name}`); }
+      T.save(db2); o.remove(); T.toast(id ? 'Centro de costo actualizado' : 'Centro de costo creado. Ya aparece en la app de los choferes.', 'ok'); render();
     };
   }
 
@@ -649,13 +745,13 @@
     const g = {};
     list.forEach(r => {
       const k = r[key]; if (!k) return;
-      const o = g[k] || (g[k] = { name: nameOf(k), n: 0, liters: 0, usd: 0, ves: 0, alerts: 0, perf: [] });
+      const o = g[k] || (g[k] = { name: nameOf(k), n: 0, liters: 0, usd: 0, ves: 0, eq: 0, patio: 0, alerts: 0, perf: [] });
       o.n++; if (r.alerts && r.alerts.length) o.alerts++;
       if (r.status === 'rechazado') return;
-      if (r.type === 'fuel') { o.liters += r.liters; if (r.perf != null) o.perf.push(r.perf); if (r.dispatch === 'externa') o[r.currency] += r.amount; }
-      if (r.type === 'expense') o[r.currency] += r.amount;
+      if (r.type === 'fuel') { o.liters += r.liters; if (r.perf != null) o.perf.push(r.perf); if (r.dispatch === 'externa') { o[r.currency] += r.amount; o.eq += T.eqUsd(db, r); } else o.patio += r.cost || 0; }
+      if (r.type === 'expense') { o[r.currency] += r.amount; o.eq += T.eqUsd(db, r); }
     });
-    return Object.values(g).sort((a, b) => b.usd - a.usd || b.liters - a.liters);
+    return Object.values(g).sort((a, b) => (b.eq + b.patio) - (a.eq + a.patio) || b.liters - a.liters);
   }
   function hoursBy(db, list) {
     const g = {};
@@ -668,11 +764,11 @@
   }
   function costBy(db, list) {
     const g = {};
-    db.units.forEach(u => { g[u.id] = { unit: u.name, kind: u.kind, dist: 0, liters: 0, usd: 0, ves: 0 }; });
+    db.units.forEach(u => { g[u.id] = { unit: u.name, kind: u.kind, dist: 0, liters: 0, usd: 0, ves: 0, eq: 0, patio: 0 }; });
     list.filter(r => (r.type === 'fuel' || r.type === 'entrega') && r.status !== 'rechazado' && g[r.unitId]).forEach(r => {
       const o = g[r.unitId];
       if (r.prevReading != null && r.reading > r.prevReading) o.dist += r.reading - r.prevReading;
-      if (r.type === 'fuel') { o.liters += r.liters || 0; if (r.dispatch === 'externa') o[r.currency] += r.amount || 0; }
+      if (r.type === 'fuel') { o.liters += r.liters || 0; if (r.dispatch === 'externa') { o[r.currency] += r.amount || 0; o.eq += T.eqUsd(db, r); } else o.patio += r.cost || 0; }
     });
     return Object.values(g).filter(o => o.dist > 0 || o.liters > 0).sort((a, b) => a.kind.localeCompare(b.kind) || b.dist - a.dist);
   }
@@ -689,12 +785,12 @@
       <div class="metrics">
         <div class="card metric"><div class="lbl">Litros</div><div class="val">${T.fmtNum(m.liters, 0)} L</div></div>
         <div class="card metric"><div class="lbl">Gasto en $</div><div class="val">${T.fmtUSD(m.usd)}</div></div>
-        <div class="card metric"><div class="lbl">Gasto en Bs.</div><div class="val">${T.fmtVES(m.ves)}</div></div>
+        <div class="card metric"><div class="lbl">Gasto en Bs.</div><div class="val">${T.fmtVES(m.ves)}</div><div class="foot">Total equivalente: <b>${T.fmtUSD(byP.reduce((a, o) => a + o.eq, 0))}</b> + patio <b>${T.fmtUSD(byP.reduce((a, o) => a + o.patio, 0))}</b></div></div>
         <div class="card metric ${list.filter(r => r.alerts && r.alerts.length).length ? 'alert' : ''}"><div class="lbl">Registros con alerta</div><div class="val">${list.filter(r => r.alerts && r.alerts.length).length}</div></div>
       </div>
-      <div class="card"><div class="panel-card" style="padding-bottom:0"><h2>Por centro de costo / proyecto</h2></div><div class="tbl-wrap">${tbl(['Proyecto', 'Registros', 'Litros', 'Gasto $', 'Gasto Bs.', 'Con alerta'], byP.map(o => `<tr style="cursor:default"><td class="cell-main">${esc(o.name)}</td><td class="num">${o.n}</td><td class="num">${T.fmtNum(o.liters, 0)} L</td><td class="num">${T.fmtUSD(o.usd)}</td><td class="num">${T.fmtVES(o.ves)}</td><td>${o.alerts ? `<span class="badge b-red">${o.alerts}</span>` : '0'}</td></tr>`))}</div></div>
+      <div class="card"><div class="panel-card" style="padding-bottom:0"><h2>Por centro de costo / proyecto</h2><p class="desc" style="margin-bottom:6px">El total equivalente suma dólares, bolívares convertidos a la tasa de cada registro y el combustible del patio a su costo por litro.</p></div><div class="tbl-wrap">${tbl(['Proyecto', 'Registros', 'Litros', 'Gasto $', 'Gasto Bs.', 'Patio (equiv. $)', 'Total equiv. $', 'Con alerta'], byP.map(o => `<tr style="cursor:default"><td class="cell-main">${esc(o.name)}</td><td class="num">${o.n}</td><td class="num">${T.fmtNum(o.liters, 0)} L</td><td class="num">${T.fmtUSD(o.usd)}</td><td class="num">${T.fmtVES(o.ves)}</td><td class="num">${T.fmtUSD(o.patio)}</td><td class="num cell-main">${T.fmtUSD(o.eq + o.patio)}</td><td>${o.alerts ? `<span class="badge b-red">${o.alerts}</span>` : '0'}</td></tr>`))}</div></div>
       <div class="card"><div class="panel-card" style="padding-bottom:0"><h2>Horas de equipo por taladro</h2><p class="desc" style="margin-bottom:6px">Horas de motor de maquinaria y vacuum en cada centro de costo. Base para facturar al cliente por hora.</p></div><div class="tbl-wrap">${tbl(['Proyecto / Taladro', 'Equipo', 'Horas trabajadas', 'Litros', 'Consumo'], hoursBy(db, list).map(o => `<tr style="cursor:default"><td class="cell-main">${esc(o.project)}</td><td>${esc(o.unit)}</td><td class="num cell-main">${T.fmtNum(o.hours, 1)} h</td><td class="num">${T.fmtNum(o.liters, 0)} L</td><td class="num">${T.fmtNum(o.liters / o.hours)} L/h</td></tr>`))}</div></div>
-      <div class="card"><div class="panel-card" style="padding-bottom:0"><h2>Costo por km / hora de cada unidad</h2><p class="desc" style="margin-bottom:6px">Combustible pagado en estación entre lo recorrido. El despacho del tanque de patio no tiene costo aquí.</p></div><div class="tbl-wrap">${tbl(['Unidad', 'Recorrido', 'Litros', 'Gasto $', 'Gasto Bs.', 'Costo $ por km/h', 'Costo Bs. por km/h'], costBy(db, list).map(o => { const un = o.kind === 'h' ? 'h' : 'km', dd = o.kind === 'h' ? 1 : 0; return `<tr style="cursor:default"><td class="cell-main">${esc(o.unit)}</td><td class="num">${T.fmtNum(o.dist, dd)} ${un}</td><td class="num">${T.fmtNum(o.liters, 0)} L</td><td class="num">${T.fmtUSD(o.usd)}</td><td class="num">${T.fmtVES(o.ves)}</td><td class="num cell-main">${o.dist > 0 && o.usd ? T.fmtUSD(o.usd / o.dist) + ' / ' + un : '—'}</td><td class="num cell-main">${o.dist > 0 && o.ves ? T.fmtVES(o.ves / o.dist) + ' / ' + un : '—'}</td></tr>`; }))}</div></div>
+      <div class="card"><div class="panel-card" style="padding-bottom:0"><h2>Costo por km / hora de cada unidad</h2><p class="desc" style="margin-bottom:6px">Combustible de estación (convertido a $) más combustible del patio a su costo, entre lo recorrido.</p></div><div class="tbl-wrap">${tbl(['Unidad', 'Recorrido', 'Litros', 'Estación $', 'Estación Bs.', 'Patio (equiv. $)', 'Costo equiv. $ por km/h'], costBy(db, list).map(o => { const un = o.kind === 'h' ? 'h' : 'km', dd = o.kind === 'h' ? 1 : 0, tot = o.eq + o.patio; return `<tr style="cursor:default"><td class="cell-main">${esc(o.unit)}</td><td class="num">${T.fmtNum(o.dist, dd)} ${un}</td><td class="num">${T.fmtNum(o.liters, 0)} L</td><td class="num">${T.fmtUSD(o.usd)}</td><td class="num">${T.fmtVES(o.ves)}</td><td class="num">${T.fmtUSD(o.patio)}</td><td class="num cell-main">${o.dist > 0 && tot ? T.fmtUSD(tot / o.dist) + ' / ' + un : '—'}</td></tr>`; }))}</div></div>
       <div class="grid2">
         <div class="card"><div class="panel-card" style="padding-bottom:0"><h2>Por unidad</h2></div><div class="tbl-wrap">${tbl(['Unidad', 'Cargas', 'Litros', 'Rend. promedio'], byU.map(o => { const u = db.units.find(x => x.name === o.name); const avg = o.perf.length ? o.perf.reduce((a, b) => a + b, 0) / o.perf.length : null; return `<tr style="cursor:default"><td class="cell-main">${esc(o.name)}</td><td class="num">${o.n}</td><td class="num">${T.fmtNum(o.liters, 0)} L</td><td class="num">${avg != null ? T.fmtNum(avg) + (u && u.kind === 'h' ? ' L/h' : ' km/L') : '—'}</td></tr>`; }))}</div></div>
         <div class="card"><div class="panel-card" style="padding-bottom:0"><h2>Por chofer</h2></div><div class="tbl-wrap">${tbl(['Chofer', 'Registros', 'Gasto $', 'Gasto Bs.', 'Alertas'], byD.map(o => `<tr style="cursor:default"><td class="cell-main">${esc(o.name)}</td><td class="num">${o.n}</td><td class="num">${T.fmtUSD(o.usd)}</td><td class="num">${T.fmtVES(o.ves)}</td><td>${o.alerts ? `<span class="badge b-red">${o.alerts}</span>` : '0'}</td></tr>`))}</div></div>
@@ -710,10 +806,11 @@
       const d = T.describe(db, r), k = r.kind || ((db.units.find(u => u.id === r.unitId) || {}).kind);
       return {
         Fecha: T.fmtDate(r.ts), Hora: T.fmtTime(r.ts), Tipo: T.TYPE[r.type], Chofer: d.driver, Unidad: r.unitId ? d.unit : '', Proyecto: r.projectId ? d.project : '',
-        Detalle: d.detail, Litros: r.type === 'fuel' ? r.liters : '', Lectura: r.type === 'fuel' ? r.reading : '',
+        Detalle: d.detail, 'Factura / Ref.': r.invoice || r.ref || '', Litros: r.type === 'fuel' ? r.liters : '', Lectura: r.type === 'fuel' ? r.reading : '',
         Rendimiento: r.perf != null ? `${r.perf} ${k === 'km' ? 'km/L' : 'L/h'}` : '',
         Moneda: (r.type === 'expense' || (r.type === 'fuel' && r.dispatch === 'externa') || r.type === 'recarga') ? (r.currency === 'usd' ? 'USD' : 'VES') : '',
         Monto: (r.type === 'expense' || (r.type === 'fuel' && r.dispatch === 'externa') || r.type === 'recarga') ? r.amount : '',
+        'Equiv. USD': (r.type === 'expense' || (r.type === 'fuel' && r.dispatch === 'externa')) ? +T.eqUsd(db, r).toFixed(2) : (r.type === 'fuel' && r.cost != null ? r.cost : ''), Tasa: r.rate || '',
         Método: T.METHOD[r.method] || '', Estado: r.status, Alertas: (r.alerts || []).map(a => a.msg).join(' | '),
         Latitud: r.lat ?? '', Longitud: r.lng ?? ''
       };
@@ -724,16 +821,20 @@
     if (!window.XLSX) return T.toast('No se pudo cargar el generador de Excel (revisa la conexión)', 'err');
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.json_to_sheet(rows(db, list));
-    ws['!cols'] = [10, 7, 16, 18, 26, 22, 48, 8, 10, 14, 8, 11, 18, 11, 60, 11, 11].map(w => ({ wch: w }));
+    ws['!cols'] = [10, 7, 16, 18, 26, 22, 48, 14, 8, 10, 14, 8, 11, 11, 7, 18, 11, 60, 11, 11].map(w => ({ wch: w }));
     XLSX.utils.book_append_sheet(wb, ws, 'Registros');
     const byP = groupBy(db, list, 'projectId', k => (db.projects.find(p => p.id === k) || {}).name || k)
-      .map(o => ({ Proyecto: o.name, Registros: o.n, Litros: +o.liters.toFixed(1), 'Gasto USD': +o.usd.toFixed(2), 'Gasto VES': +o.ves.toFixed(2), 'Con alerta': o.alerts }));
+      .map(o => ({ Proyecto: o.name, Registros: o.n, Litros: +o.liters.toFixed(1), 'Gasto USD': +o.usd.toFixed(2), 'Gasto VES': +o.ves.toFixed(2), 'Patio equiv. USD': +o.patio.toFixed(2), 'Total equiv. USD': +(o.eq + o.patio).toFixed(2), 'Con alerta': o.alerts }));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(byP), 'Por proyecto');
     const byU = groupBy(db, list.filter(r => r.type === 'fuel'), 'unitId', k => (db.units.find(u => u.id === k) || {}).name || k)
       .map(o => ({ Unidad: o.name, Cargas: o.n, Litros: +o.liters.toFixed(1), 'Rendimiento promedio': o.perf.length ? +(o.perf.reduce((a, b) => a + b, 0) / o.perf.length).toFixed(2) : '' }));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(byU), 'Por unidad');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hoursBy(db, list).map(o => ({ 'Proyecto / Taladro': o.project, Equipo: o.unit, 'Horas trabajadas': +o.hours.toFixed(1), Litros: +o.liters.toFixed(1), 'L/h': +(o.liters / o.hours).toFixed(2) })).concat([])), 'Horas por taladro');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(costBy(db, list).map(o => ({ Unidad: o.unit, Medición: o.kind === 'h' ? 'Horas' : 'Km', Recorrido: +o.dist.toFixed(1), Litros: +o.liters.toFixed(1), 'Gasto USD': +o.usd.toFixed(2), 'Gasto VES': +o.ves.toFixed(2), 'USD por km/h': o.dist > 0 ? +(o.usd / o.dist).toFixed(3) : '', 'VES por km/h': o.dist > 0 ? +(o.ves / o.dist).toFixed(2) : '' }))), 'Costo por unidad');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(costBy(db, list).map(o => ({ Unidad: o.unit, Medición: o.kind === 'h' ? 'Horas' : 'Km', Recorrido: +o.dist.toFixed(1), Litros: +o.liters.toFixed(1), 'Estación USD': +o.usd.toFixed(2), 'Estación VES': +o.ves.toFixed(2), 'Patio equiv. USD': +o.patio.toFixed(2), 'Costo equiv. USD por km/h': o.dist > 0 ? +((o.eq + o.patio) / o.dist).toFixed(3) : '' }))), 'Costo por unidad');
+    const nm = id => (db.users.find(u => u.id === id) || {}).name || '';
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.records.filter(r => r.type === 'cierre' && r.liq && !r.liq.merged && list.includes(r)).map(r => ({ Chofer: nm(r.driverId), Liquidación: T.fmtDateTime(r.liq.ts), 'Liquidado por': r.liq.by, 'Saldo USD': r.liq.expUsd, 'Recibido USD': r.liq.recUsd, 'Deuda USD': r.liq.debtUsd, 'Saldo VES': r.liq.expVes, 'Recibido VES': r.liq.recVes, 'Deuda VES': r.liq.debtVes, 'Cierre por oficina': r.forced ? 'Sí' : '' }))), 'Liquidaciones');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(T.expirations(db).map(e => ({ Tipo: e.kind === 'persona' ? 'Persona' : 'Unidad', Nombre: e.who, Documento: e.what, Vence: T.fmtIso(e.exp), 'Días': e.days, Estado: e.state === 'vencido' ? 'Vencido' : 'Por vencer' }))), 'Vencimientos');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(db.tankLog.slice().sort((a, b) => b.ts - a.ts).map(e => ({ Fecha: T.fmtDateTime(e.ts), Tipo: e.type === 'cisterna' ? 'Cisterna' : 'Medición', Litros: e.liters, 'Guía': e.guia || '', 'Costo USD': e.costUsd || '', 'Sistema decía (L)': e.expected ?? '', 'Diferencia (L)': e.diff ?? '', Por: e.by || '' }))), 'Tanque de patio');
     XLSX.writeFile(wb, stampName('xlsx'));
     T.toast(`Excel generado · ${list.length} registros (${period})`, 'ok');
   }
@@ -769,11 +870,11 @@
       margin: { left: 36, right: 36 }
     });
     const byP = groupBy(db, list, 'projectId', k => (db.projects.find(p => p.id === k) || {}).name || k);
-    doc.autoTable({ startY: doc.lastAutoTable.finalY + 20, head: [['Centro de costo / Proyecto', 'Registros', 'Litros', 'Gasto $', 'Gasto Bs.', 'Con alerta']], body: byP.map(o => [o.name, o.n, T.fmtNum(o.liters, 0) + ' L', T.fmtUSD(o.usd), T.fmtVES(o.ves), o.alerts]), styles: { fontSize: 8.5 }, headStyles: { fillColor: [24, 1, 97] }, margin: { left: 36, right: 36 } });
+    doc.autoTable({ startY: doc.lastAutoTable.finalY + 20, head: [['Centro de costo / Proyecto', 'Registros', 'Litros', 'Gasto $', 'Gasto Bs.', 'Patio (equiv. $)', 'Total equiv. $', 'Con alerta']], body: byP.map(o => [o.name, o.n, T.fmtNum(o.liters, 0) + ' L', T.fmtUSD(o.usd), T.fmtVES(o.ves), T.fmtUSD(o.patio), T.fmtUSD(o.eq + o.patio), o.alerts]), styles: { fontSize: 8.5 }, headStyles: { fillColor: [24, 1, 97] }, margin: { left: 36, right: 36 } });
     const hb = hoursBy(db, list);
     if (hb.length) doc.autoTable({ startY: doc.lastAutoTable.finalY + 20, head: [['Taladro / Proyecto', 'Equipo', 'Horas trabajadas', 'Litros', 'Consumo']], body: hb.map(o => [o.project, o.unit, T.fmtNum(o.hours, 1) + ' h', T.fmtNum(o.liters, 0) + ' L', T.fmtNum(o.liters / o.hours) + ' L/h']), styles: { fontSize: 8.5 }, headStyles: { fillColor: [24, 1, 97] }, margin: { left: 36, right: 36 } });
     const cb = costBy(db, list);
-    if (cb.length) doc.autoTable({ startY: doc.lastAutoTable.finalY + 20, head: [['Unidad', 'Recorrido', 'Litros', 'Gasto $', 'Gasto Bs.', 'Costo $ por km/h', 'Costo Bs. por km/h']], body: cb.map(o => { const un = o.kind === 'h' ? 'h' : 'km'; return [o.unit, T.fmtNum(o.dist, o.kind === 'h' ? 1 : 0) + ' ' + un, T.fmtNum(o.liters, 0) + ' L', T.fmtUSD(o.usd), T.fmtVES(o.ves), o.dist > 0 && o.usd ? T.fmtUSD(o.usd / o.dist) + ' / ' + un : '—', o.dist > 0 && o.ves ? T.fmtVES(o.ves / o.dist) + ' / ' + un : '—']; }), styles: { fontSize: 8.5 }, headStyles: { fillColor: [24, 1, 97] }, margin: { left: 36, right: 36 } });
+    if (cb.length) doc.autoTable({ startY: doc.lastAutoTable.finalY + 20, head: [['Unidad', 'Recorrido', 'Litros', 'Estación $', 'Estación Bs.', 'Patio (equiv. $)', 'Costo equiv. $ por km/h']], body: cb.map(o => { const un = o.kind === 'h' ? 'h' : 'km', tot = o.eq + o.patio; return [o.unit, T.fmtNum(o.dist, o.kind === 'h' ? 1 : 0) + ' ' + un, T.fmtNum(o.liters, 0) + ' L', T.fmtUSD(o.usd), T.fmtVES(o.ves), T.fmtUSD(o.patio), o.dist > 0 && tot ? T.fmtUSD(tot / o.dist) + ' / ' + un : '—']; }), styles: { fontSize: 8.5 }, headStyles: { fillColor: [24, 1, 97] }, margin: { left: 36, right: 36 } });
     doc.save(stampName('pdf'));
     T.toast(`PDF generado · ${list.length} registros (${period})`, 'ok');
   }

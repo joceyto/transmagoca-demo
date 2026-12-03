@@ -4,7 +4,7 @@
    en tiempo real mediante el evento "storage" (funciona entre pestañas y entre marcos). */
 (function () {
   'use strict';
-  const KEY = 'tmg_demo_v6', QKEY = 'tmg_queue_v2', THEME_KEY = 'tmg_theme', NET_KEY = 'tmg_net_off', GPS_KEY = 'tmg_gps_real';
+  const KEY = 'tmg_demo_v7', QKEY = 'tmg_queue_v2', THEME_KEY = 'tmg_theme', NET_KEY = 'tmg_net_off', GPS_KEY = 'tmg_gps_real';
 
   const pad = n => String(n).padStart(2, '0');
   const uid = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-5);
@@ -83,10 +83,17 @@
   const FUEL = { gasoil: 'Gasoil', gasolina: 'Gasolina' };
   const certName = (db, id) => (db.certCatalog.find(c => c.id === id) || {}).name || id;
   // Por qué un chofer no puede tomar una unidad (certificaciones o documentos)
+  // Vencimiento con el que el chofer cumple una certificación: la propia o una superior que la cubre
+  function certExp(db, driver, c) {
+    const certs = (driver && driver.certs) || {};
+    const cands = [certs[c], ...db.certCatalog.filter(x => (x.covers || []).includes(c)).map(x => certs[x.id])].filter(Boolean).sort();
+    return cands.length ? cands[cands.length - 1] : null;
+  }
   function unitBlocks(db, u, driver) {
     const out = [];
+    if (u.out) out.push('Fuera de servicio' + (u.outNote ? ': ' + u.outNote : ''));
     (u.req || []).forEach(c => {
-      const exp = driver && driver.certs ? driver.certs[c] : null;
+      const exp = certExp(db, driver, c);
       if (!exp) out.push(`Requiere: ${certName(db, c)}`);
       else if (expStatus(exp).state === 'vencido') out.push(`${certName(db, c)} vencida el ${fmtIso(exp)}`);
     });
@@ -110,7 +117,7 @@
     const t = db.tank, lim = until || Infinity;
     let lv = t.baseLiters;
     db.tankLog.filter(e => e.type === 'cisterna' && e.ts > t.baseTs && e.ts <= lim).forEach(e => lv += e.liters);
-    db.records.filter(r => r.type === 'fuel' && r.dispatch === 'interna' && r.status !== 'rechazado' && r.ts > t.baseTs && r.ts <= lim).forEach(r => lv -= r.liters);
+    db.records.filter(r => r.type === 'fuel' && r.dispatch === 'interna' && r.ts > t.baseTs && r.ts <= lim).forEach(r => lv -= r.liters);
     return Math.round(lv * 10) / 10;
   }
   function tankEvent(db, e) {
@@ -120,6 +127,7 @@
       e.short = e.diff < -Math.max(50, db.tank.cap * 0.005);
       db.tank.baseTs = e.ts; db.tank.baseLiters = e.liters;
     }
+    if (e.type === 'cisterna' && e.costUsd > 0 && e.liters > 0) db.tank.price = +(e.costUsd / e.liters).toFixed(4);
     db.tankLog.push(e);
     return e;
   }
@@ -131,6 +139,16 @@
     return { level: lv, pct, state: pct < 0.10 ? 'red' : pct < 0.25 ? 'amber' : 'ok', lastMed, lastCis: cis, medDue: medDays > 7, short: !!(lastMed && lastMed.short) };
   }
 
+  /* ---------- Equivalente en dólares, bitácora ---------- */
+  const eqUsd = (db, r) => r.currency === 'usd' ? r.amount : r.amount / (r.rate || db.rate || 1);
+  function log(db, by, text) { (db.audit = db.audit || []).push({ id: uid(), ts: Date.now(), by: by || '—', text }); if (db.audit.length > 200) db.audit.shift(); }
+  // Rendimiento de tanque lleno a tanque lleno
+  function fuelPerf(u, r) {
+    if (r.full === false) return null;
+    const dist = r.reading - (u.lastFull != null ? u.lastFull : u.last), lit = (u.acc || 0) + r.liters;
+    return (dist > 0 && lit > 0) ? (u.kind === 'km' ? dist / lit : lit / dist) : null;
+  }
+
   /* ---------- Avisos para el chofer ---------- */
   function notify(db, driverId, kind, msg, ts) {
     (db.notices[driverId] = db.notices[driverId] || []).push({ id: uid(), ts: ts || Date.now(), kind, msg, seen: false });
@@ -140,7 +158,7 @@
   /* ---------- Datos base ---------- */
   function baseData() {
     return {
-      version: 6,
+      version: 7,
       users: [
         { id: 'd1', user: 'jperez', pass: '1234', name: 'José Pérez', role: 'chofer', cedula: 'V-18.456.902', phone: '0414-812 3345', projectId: 'P1', active: true, certs: { C2: dIn(410), C3: dIn(22), C6: dIn(190) } },
         { id: 'd2', user: 'lrodriguez', pass: '1234', name: 'Luis Rodríguez', role: 'chofer', cedula: 'V-15.902.117', phone: '0424-305 7781', projectId: 'P2', active: true, certs: { C1: dIn(300), C2: dIn(300), C3: dIn(160), C5: dIn(95), C6: dIn(240) } },
@@ -149,7 +167,7 @@
         { id: 's2', user: 'analista', pass: 'analista', name: 'Pedro Salazar', role: 'analista', cedula: 'V-17.220.845', phone: '0424-118 9034', projectId: '', active: true, certs: {} }
       ],
       certCatalog: [
-        { id: 'C1', name: 'Licencia de 5to grado' },
+        { id: 'C1', name: 'Licencia de 5to grado', covers: ['C2'] },
         { id: 'C2', name: 'Licencia de 3er grado' },
         { id: 'C3', name: 'Certificado médico ocupacional' },
         { id: 'C4', name: 'Operador de retroexcavadora' },
@@ -175,7 +193,7 @@
         { id: 'E3', name: 'EDS San Tomé', lat: 8.9496, lng: -64.1503 }
       ],
       patio: { name: 'Tanque de patio · Base El Tigre', lat: 8.9050, lng: -64.2600 },
-      tank: { cap: 20000, baseTs: 0, baseLiters: 0 },
+      tank: { cap: 20000, fuel: 'gasoil', price: 0.5, baseTs: 0, baseLiters: 0 },
       tankLog: [],
       notices: {},
       gpsRadiusKm: 0.5,
@@ -184,8 +202,12 @@
         d2: { usd: 0, ves: 0, debtUsd: 0, debtVes: 0, since: 0 },
         d3: { usd: 0, ves: 0, debtUsd: 5, debtVes: 0, since: 0 }
       },
-      viatLimit: { usd: 40, ves: 6000 },
+      rate: 60,
+      viatLimitEq: 40,
+      priceRange: { min: 0.3, max: 0.8 },
       maxKmh: 90,
+      audit: [],
+      maint: [],
       records: [],
       shifts: {}
     };
@@ -213,9 +235,10 @@
     return `Km imposibles: el odómetro subió ${fmtNum(diff, 0)} km, pero en ${fmtNum(Math.max(el, 0), 1)} h a ${v} km/h solo se pueden recorrer ${fmtNum(lim, 0)} km`;
   }
   // Unidades en uso por otros choferes hoy
+  // Unidades asignadas a otros choferes: siguen ocupadas hasta que las entreguen, aunque cambie el día
   function unitsInUse(db, exceptDriver) {
-    const m = {}, today = dayKey(Date.now());
-    Object.entries(db.shifts).forEach(([d, sh]) => { if (d !== exceptDriver && sh && sh.day === today && sh.unitId) { const us = db.users.find(x => x.id === d); m[sh.unitId] = us ? us.name : d; } });
+    const m = {};
+    Object.entries(db.shifts).forEach(([d, sh]) => { if (d !== exceptDriver && sh && sh.unitId) { const us = db.users.find(x => x.id === d); m[sh.unitId] = us ? us.name : d; } });
     return m;
   }
   // Mantenimiento preventivo por horas (o km)
@@ -231,15 +254,27 @@
       a.push({ code: 'hse', msg: 'Operación registrada sin checklist HSE firmado en el turno' });
     if (r.type === 'fuel') {
       const u = db.units.find(x => x.id === r.unitId);
-      const diff = r.reading - u.last;
-      let perf = null;
-      if (diff > 0 && r.liters > 0) perf = u.kind === 'km' ? diff / r.liters : r.liters / diff;
+      const perf = fuelPerf(u, r);
       if (perf != null && (perf < u.min || perf > u.max))
         a.push({ code: 'perf', msg: `Rendimiento anómalo: ${fmtNum(perf)} ${u.kind === 'km' ? 'km/L' : 'L/h'} (histórico de la unidad: ${fmtNum(u.min, 1)}–${fmtNum(u.max, 1)})` });
       if (r.liters > u.tank) a.push({ code: 'tank', msg: `Carga de ${fmtNum(r.liters, 0)} L supera la capacidad del tanque (${u.tank} L)` });
       const imp = impossibleHours(u, r.reading, r.ts, db.maxKmh);
       if (imp) a.push({ code: 'hours', msg: imp });
+      if (r.dispatch === 'externa' && r.liters > 0 && db.priceRange) {
+        const ppl = eqUsd(db, r) / r.liters;
+        if (ppl < db.priceRange.min || ppl > db.priceRange.max) a.push({ code: 'price', msg: `Precio por litro fuera de rango: equivale a ${fmtUSD(ppl)}/L (esperado ${fmtUSD(db.priceRange.min)}–${fmtUSD(db.priceRange.max)})` });
+      }
     }
+    if (r.type === 'hse' && r.unitId) {
+      const other = unitsInUse(db, r.driverId)[r.unitId];
+      if (other) a.push({ code: 'conflict', msg: `Tomó una unidad que ya tenía asignada ${other} (registro hecho sin señal)` });
+    }
+    if (r.invoice) {
+      const k = String(r.invoice).trim().toLowerCase();
+      const dup = db.records.find(x => x.id !== r.id && x.invoice && String(x.invoice).trim().toLowerCase() === k && x.status !== 'rechazado');
+      if (dup) { const du = db.users.find(x => x.id === dup.driverId); a.push({ code: 'dup', msg: `Factura N° ${r.invoice} ya fue registrada por ${du ? du.name : 'otro chofer'} el ${fmtDate(dup.ts)}` }); }
+    }
+    if (r.gpsDenied) a.push({ code: 'gps', msg: 'Registro sin GPS real: el teléfono no dio la ubicación' });
     if (r.type === 'entrega') {
       const u = db.units.find(x => x.id === r.unitId);
       if (u) { const imp = impossibleHours(u, r.reading, r.ts, db.maxKmh); if (imp) a.push({ code: 'hours', msg: imp }); }
@@ -251,9 +286,9 @@
       const owe = r.amount - Math.max(b[r.currency], 0);
       a.push({ code: 'reemb', msg: `Gasto sin saldo suficiente: la empresa le debe ${fmtMoney(r.currency, owe)} al chofer (reembolso)` });
     }
-    if (r.type === 'expense' && db.viatLimit && db.viatLimit[r.currency]) {
-      const day = dayKey(r.ts), tot = db.records.filter(x => x.type === 'expense' && x.driverId === r.driverId && x.currency === r.currency && x.status !== 'rechazado' && dayKey(x.ts) === day).reduce((t, x) => t + x.amount, 0) + r.amount;
-      if (tot > db.viatLimit[r.currency]) a.push({ code: 'viatday', msg: `Viáticos del día: ${fmtMoney(r.currency, tot)}, pasa el límite de ${fmtMoney(r.currency, db.viatLimit[r.currency])}` });
+    if (r.type === 'expense' && db.viatLimitEq > 0) {
+      const day = dayKey(r.ts), tot = db.records.filter(x => x.id !== r.id && x.type === 'expense' && x.driverId === r.driverId && x.status !== 'rechazado' && dayKey(x.ts) === day).reduce((t, x) => t + eqUsd(db, x), 0) + eqUsd(db, r);
+      if (tot > db.viatLimitEq) a.push({ code: 'viatday', msg: `Viáticos del día: equivalen a ${fmtUSD(tot)} entre $ y Bs., pasa el límite de ${fmtUSD(db.viatLimitEq)}` });
     }
     if (r.type === 'intento') a.push({ code: 'block', msg: r.reason });
     if (r.type === 'hse' && r.fails && r.fails.length) a.push({ code: 'hsefail', msg: 'Checklist con fallas: ' + r.fails.join(', ') });
@@ -261,14 +296,18 @@
   }
 
   function applyRecord(db, r) {
+    if (r.rate == null) r.rate = db.rate;
     if (!r.alerts) r.alerts = computeAlerts(db, r);
     const b = db.balances[r.driverId];
     if (r.type === 'fuel') {
       const u = db.units.find(x => x.id === r.unitId);
       r.prevReading = u.last;
       r.kind = u.kind; r.fuel = u.fuel;
-      const diff = r.reading - u.last;
-      r.perf = (diff > 0 && r.liters > 0) ? +(u.kind === 'km' ? diff / r.liters : r.liters / diff).toFixed(2) : null;
+      const pf = fuelPerf(u, r);
+      r.perf = pf != null ? +pf.toFixed(2) : null;
+      if (r.full === false) u.acc = +((u.acc || 0) + r.liters).toFixed(1);
+      else { r.perfFrom = u.lastFull != null ? u.lastFull : u.last; r.perfLiters = +((u.acc || 0) + r.liters).toFixed(1); u.lastFull = r.reading; u.acc = 0; }
+      if (r.dispatch === 'interna') r.cost = +(r.liters * (db.tank.price || 0)).toFixed(2);
       if (r.reading > u.last) { u.last = r.reading; u.lastTs = r.ts; }
       if (r.dispatch === 'externa' && b) b[r.currency] = +(b[r.currency] - r.amount).toFixed(2);
     }
@@ -344,7 +383,8 @@
     const S = id => db.stations.find(s => s.id === id);
     const names = { d1: 'José Pérez', d2: 'Luis Rodríguez', d3: 'Carlos Marcano' };
     const ok = () => ({ niveles: 'ok', frenos: 'ok', luces: 'ok', extintor: 'ok' });
-    db.units.forEach(u => { u.lastTs = Y - 6 * H; });
+    db.units.forEach(u => { u.lastTs = Y - 6 * H; u.lastFull = u.last; u.acc = 0; });
+    let inv = 48210;
     const recs = [];
 
     const hse = (driverId, unitId, ts, pid) => {
@@ -356,7 +396,7 @@
       const loc = o.loc || (o.dispatch === 'externa' ? jitter(S(o.stationId), 0.12) : jitter(db.patio, 0.08));
       delete o.loc; delete o.stationId;
       const rd = u.kind === 'km' ? fmtNum(o.reading, 0) + ' km' : fmtNum(o.reading, 1) + ' h';
-      recs.push(Object.assign({ id: uid(), type: 'fuel', status: 'pendiente', gpsSim: true }, o, loc, {
+      recs.push(Object.assign({ id: uid(), type: 'fuel', status: 'pendiente', gpsSim: true, full: true }, o.dispatch === 'externa' ? { invoice: 'F-' + (inv += 37) } : {}, o, loc, {
         photos: {
           tablero: { demo: 'tablero', value: rd, kind: u.kind, label: (u.kind === 'km' ? 'Odómetro · ' : 'Horómetro · ') + u.name, ts: o.ts, ...loc },
           surtidor: { demo: 'surtidor', fuel: u.fuel, liters: o.liters, amount: o.dispatch === 'externa' ? fmtMoney(o.currency, o.amount) : 'Despacho interno', label: o.dispatch === 'externa' ? 'Surtidor / Factura' : 'Surtidor · Tanque patio', ts: o.ts, ...loc }
@@ -365,7 +405,7 @@
     };
     const exp = o => {
       const loc = jitter(P(o.projectId), 2);
-      recs.push(Object.assign({ id: uid(), type: 'expense', status: 'pendiente', gpsSim: true }, o, loc, {
+      recs.push(Object.assign({ id: uid(), type: 'expense', status: 'pendiente', gpsSim: true, invoice: 'N-' + (inv += 53) }, o, loc, {
         photo: { demo: 'recibo', title: o.category, amount: fmtMoney(o.currency, o.amount), label: 'Recibo · ' + o.category, ts: o.ts, ...loc }
       }));
     };
@@ -386,7 +426,14 @@
     // Hoy
     hse('d1', 'U1', now - 5 * H, 'P1');
     hse('d2', 'U2', now - 4.8 * H, 'P3');
-    recs.push({ id: uid(), type: 'cierre', status: 'por_liquidar', driverId: 'd3', unitId: null, ts: Y + 18 * H, ...jitter(db.patio, 0.05), gpsSim: true });
+    const entrega = (driverId, unitId, ts, reading, pid) => { const u = db.units.find(x => x.id === unitId), loc = jitter(db.patio, 0.05);
+      recs.push({ id: uid(), type: 'entrega', status: 'entregada', driverId, unitId, projectId: pid, ts, ...loc, gpsSim: true, reading, estado: 'ok', obs: '',
+        photo: { demo: 'tablero', kind: u.kind, value: u.kind === 'km' ? fmtNum(reading, 0) + ' km' : fmtNum(reading, 1) + ' h', label: 'Entrega · ' + u.name, ts, ...loc }, signature: { demo: 'firma', name: names[driverId] } }); };
+    hse('d3', 'U4', now - 4.6 * H, 'P1');
+    entrega('d2', 'U2', now - 2.0 * H, 284110, 'P2');
+    hse('d2', 'U3', now - 1.95 * H, 'P2');
+    entrega('d3', 'U4', now - 0.7 * H, 5211.5, 'P1');
+    recs.push({ id: uid(), type: 'cierre', status: 'por_liquidar', driverId: 'd3', unitId: null, ts: now - 0.6 * H, ...jitter(db.patio, 0.05), gpsSim: true });
     fuel({ driverId: 'd1', unitId: 'U1', projectId: 'P1', ts: now - 4.5 * H, dispatch: 'externa', stationId: 'E1', reading: 152340, liters: 52, currency: 'usd', amount: 26, method: 'efectivo', final: 'aprobado' });
     recs.push({ id: uid(), type: 'intento', status: 'pendiente', driverId: 'd2', unitId: 'U2', projectId: 'P2', ts: now - 4.15 * H, ...jitter(db.patio, 0.08), gpsSim: true, liters: 450, reading: 284110, reason: 'Intento bloqueado: 450 L supera la capacidad del tanque de Chuto Mack Granite (400 L)' });
     fuel({ driverId: 'd2', unitId: 'U2', projectId: 'P2', ts: now - 4 * H, dispatch: 'interna', reading: 284110, liters: 395, currency: 'usd', amount: 0, method: '' });
@@ -411,8 +458,10 @@
     // Tanque del patio: medición, llegada de cisterna y medición con faltante
     db.tank.baseTs = Y - 8 * 24 * H; db.tank.baseLiters = 5200;
     db.tankLog.push({ id: uid(), type: 'medicion', ts: Y - 8 * 24 * H, liters: 5200, expected: 5200, diff: 0, short: false, by: 'María González' });
-    tankEvent(db, { type: 'cisterna', ts: Y - 5 * 24 * H, liters: 12000, guia: 'GD-004512', by: 'María González', photo: { demo: 'recibo', head: 'GUÍA DE DESPACHO', title: 'Gasoil 12.000 L', amount: 'GD-004512', label: 'Guía de despacho · Cisterna', ts: Y - 5 * 24 * H, lat: db.patio.lat, lng: db.patio.lng } });
+    tankEvent(db, { type: 'cisterna', ts: Y - 5 * 24 * H, liters: 12000, costUsd: 6000, guia: 'GD-004512', by: 'María González', photo: { demo: 'recibo', head: 'GUÍA DE DESPACHO', title: 'Gasoil 12.000 L', amount: 'GD-004512', label: 'Guía de despacho · Cisterna', ts: Y - 5 * 24 * H, lat: db.patio.lat, lng: db.patio.lng } });
     tankEvent(db, { type: 'medicion', ts: Y + 8 * H, liters: 16880, by: 'María González' });
+    db.maint.push({ id: uid(), unitId: 'U5', ts: Y - 40 * 24 * H, reading: 95000, by: 'María González', note: 'Cambio de aceite y filtros' });
+    log(db, 'María González', 'Registró la llegada de una cisterna de 12.000 L (guía GD-004512)'); db.audit[0].ts = Y - 5 * 24 * H;
     // Avisos para los choferes
     notify(db, 'd3', 'rechazo', 'Te rechazaron un gasto de $ 35.00 (Reparación menor): Sin orden de trabajo de mantenimiento', Y + 16 * H);
     notify(db, 'd1', 'aprobado', 'Te aprobaron la carga de combustible de $ 26.00', now - 3 * H);
@@ -421,7 +470,7 @@
 
   /* ---------- Almacenamiento ---------- */
   function load() {
-    try { const s = localStorage.getItem(KEY); if (s) { const d = JSON.parse(s); if (d && d.version === 6) return d; } } catch (e) { }
+    try { const s = localStorage.getItem(KEY); if (s) { const d = JSON.parse(s); if (d && d.version === 7) return d; } } catch (e) { }
     const d = seed(); save(d); return d;
   }
   function save(db) {
@@ -441,6 +490,7 @@
 
   function submit(rec) {
     rec.id = rec.id || uid();
+    if (rec.gpsSim && useRealGPS()) rec.gpsDenied = true;
     if (isOnline()) {
       const db = load(); applyRecord(db, rec);
       if (!save(db)) throw new Error('quota');
@@ -565,7 +615,7 @@
     let detail = '', amount = '';
     if (r.type === 'fuel') {
       const k = r.kind || (u && u.kind);
-      detail = `${fmtNum(r.liters, 1)} L ${FUEL[r.fuel || (u && u.fuel)] || ''} · ${r.dispatch === 'externa' ? 'Estación externa' : 'Tanque interno patio'} · ${k === 'km' ? fmtNum(r.reading, 0) + ' km' : fmtNum(r.reading, 1) + ' h'}`;
+      detail = `${fmtNum(r.liters, 1)} L ${FUEL[r.fuel || (u && u.fuel)] || ''}${r.full === false ? ' (carga parcial)' : ''} · ${r.dispatch === 'externa' ? 'Estación externa' : 'Tanque interno patio'} · ${k === 'km' ? fmtNum(r.reading, 0) + ' km' : fmtNum(r.reading, 1) + ' h'}`;
       amount = r.dispatch === 'externa' ? fmtMoney(r.currency, r.amount) : '—';
     } else if (r.type === 'expense') { detail = `${r.category} · ${r.reason || ''}`; amount = fmtMoney(r.currency, r.amount); }
     else if (r.type === 'hse') detail = r.noUnit ? 'Inicio de turno sin unidad de la empresa · solo gastos' : (r.fails && r.fails.length) ? `${r.fails.length} punto(s) con falla · firmado` : 'Todo conforme · firmado';
@@ -596,6 +646,23 @@
     t.innerHTML = (kind === 'err' ? icon('alert', 18) : kind === 'ok' ? icon('check', 18) : icon('activity', 18)) + `<span>${msg}</span>`;
     w.appendChild(t); setTimeout(() => t.remove(), ms);
   }
+  // Cambio obligatorio de clave temporal en el primer ingreso
+  function askNewPass(userId, done) {
+    const o = document.createElement('div'); o.className = 'overlay';
+    o.innerHTML = `<div class="card modal"><h3>Crea tu clave</h3><p class="muted" style="margin-bottom:14px">Entraste con una clave temporal. Por seguridad, crea una clave propia para continuar.</p>
+      <div class="field"><label>Nueva clave (mínimo 4 caracteres)</label><input class="input" id="np1" type="password"></div>
+      <div class="field"><label>Repite la clave</label><input class="input" id="np2" type="password"></div>
+      <button class="btn btn-primary btn-block" id="npok">Guardar y entrar</button></div>`;
+    document.body.appendChild(o);
+    o.querySelector('#npok').onclick = () => {
+      const a = o.querySelector('#np1').value, b = o.querySelector('#np2').value;
+      if (a.length < 4) return toast('La clave debe tener al menos 4 caracteres', 'err');
+      if (a !== b) return toast('Las claves no coinciden', 'err');
+      const db = load(), u = db.users.find(x => x.id === userId);
+      if (u.pass === a) return toast('Usa una clave distinta a la temporal', 'err');
+      u.pass = a; u.tempPass = false; log(db, u.name, 'Cambió su clave temporal'); save(db); o.remove(); toast('Clave actualizada', 'ok'); done();
+    };
+  }
   function lightbox(src) {
     const o = document.createElement('div'); o.className = 'overlay lightbox';
     o.innerHTML = `<img src="${src}" alt="Foto">`; o.onclick = () => o.remove(); document.body.appendChild(o);
@@ -603,7 +670,7 @@
 
   window.TMG = {
     KEY, QKEY, uid, dayKey, fmtTime, fmtDate, fmtDateTime, fmtNum, fmtUSD, fmtVES, fmtMoney, clone, esc, haversine, jitter,
-    icon, HSE_ITEMS, TYPE, METHOD, ROLE, FUEL, dIn, fmtIso, expStatus, expText, certName, unitBlocks, expirations, tankLevel, tankEvent, tankStatus, notify, unseen, liquidate, account, impossibleHours, maintStatus, unitsInUse, load, save, reset, applyRecord, rejectRecord, computeAlerts,
+    icon, HSE_ITEMS, TYPE, METHOD, ROLE, FUEL, dIn, fmtIso, expStatus, expText, certName, certExp, unitBlocks, eqUsd, log, fuelPerf, askNewPass, expirations, tankLevel, tankEvent, tankStatus, notify, unseen, liquidate, account, impossibleHours, maintStatus, unitsInUse, load, save, reset, applyRecord, rejectRecord, computeAlerts,
     getQueue, isOnline, isForcedOffline, setForcedOffline, effectiveDb, submit, sync,
     currentTheme, applyTheme, toggleTheme, useRealGPS, setRealGPS, getGPS,
     settle, demoPhoto, photoSrc, stampFile, describe, statusBadge, toast, lightbox

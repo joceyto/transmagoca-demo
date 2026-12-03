@@ -25,6 +25,7 @@
     return T.load().users.find(u => u.id === id && u.role === 'chofer' && u.active !== false) || null;
   }
   const needsHSE = db => { const sh = db.shifts[me.id]; return !(sh && sh.day === T.dayKey(Date.now())); };
+  const defProject = db => { const act = db.projects.filter(p => p.active !== false), ok = id => act.some(p => p.id === id); const l = lastOf(db, 'projectId'), m = (db.users.find(x => x.id === me.id) || {}).projectId; return ok(l) ? l : ok(m) ? m : (act[0] || db.projects[0]).id; };
   const lastOf = (db, field) => { const r = db.records.filter(x => x.driverId === me.id && x[field]).sort((a, b) => b.ts - a.ts)[0]; return r ? r[field] : null; };
   const balTotal = db => { const b = db.balances[me.id]; return b ? b.usd + b.ves / 1000 : 0; };
 
@@ -32,6 +33,31 @@
     const db = T.load(), l = db.notices[me.id] || [];
     if (!l.some(n => !n.seen)) return;
     l.forEach(n => n.seen = true); T.save(db);
+  }
+  const pendingRec = db => db.records.filter(r => r.type === 'cierre' && r.driverId === me.id && r.status === 'por_liquidar').sort((a, b) => b.ts - a.ts)[0] || null;
+  function renderWait(v, db) {
+    const c = pendingRec(db), b = db.balances[me.id] || { usd: 0, ves: 0 };
+    const pend = db.records.filter(r => r.driverId === me.id && r.status === 'pendiente' && (r.type === 'expense' || (r.type === 'fuel' && r.dispatch === 'externa'))).length;
+    v.innerHTML = `<div><div class="m-title">Cierre en espera</div><div class="m-sub">Solicitaste el cierre ${T.dayKey(c.ts) === T.dayKey(Date.now()) ? 'hoy' : 'el ' + T.fmtDate(c.ts)} a las ${T.fmtTime(c.ts)}. La oficina debe liquidar tu guardia antes de que inicies otra.</div></div>
+      ${[['usd', 'Dólares'], ['ves', 'Bolívares']].map(([cu, l]) => { const st = T.settle(cu, b[cu] + (cu === 'usd' ? b.debtUsd || 0 : b.debtVes || 0)); return `<div class="settle ${st.neg ? 'neg' : ''}"><div><span class="lbl">${l}</span><span class="who">${st.who}</span></div><b class="num">${st.amt}</b></div>`; }).join('')}
+      ${pend ? `<div class="queue-note">${ic('clock', 18)} Tienes ${pend} gasto(s) que la oficina aún no revisa. Si rechazan alguno, ese monto se suma a lo que debes entregar.</div>` : ''}
+      <div class="actions"><button class="action" data-go="hist"><span class="ic">${ic('list', 22)}</span><span style="flex:1">Mis registros</span>${T.unseen(db, me.id).length ? `<span class="cnt-badge">${T.unseen(db, me.id).length}</span>` : ''}</button></div>
+      <button class="logout" data-logout="1">${ic('logout', 16)} Cerrar sesión · ${esc(me.name)}</button>`;
+  }
+  // La hora del teléfono se compara con la del servidor: si no coincide, no se puede registrar
+  let clockBad = null;
+  async function checkClock() {
+    try {
+      const r = await fetch(location.pathname + '?t=' + Date.now(), { method: 'HEAD', cache: 'no-store' }), d = r.headers.get('date'); if (!d) return;
+      const skew = (Date.now() - new Date(d).getTime()) / 60000, bad = Math.abs(skew) > 5 ? Math.round(skew) : null;
+      if (bad !== clockBad) { clockBad = bad; if (me) render(); }
+    } catch (e) { }
+  }
+  function renderClock(v) {
+    v.innerHTML = `<div><div class="m-title">Corrige la hora del teléfono</div><div class="m-sub">La hora de tu teléfono está ${Math.abs(clockBad)} minutos ${clockBad > 0 ? 'adelantada' : 'atrasada'} respecto a la hora real.</div></div>
+      <div class="alert-box">${ic('alert', 18)}<div>Para evitar registros con hora falsa, la app se bloquea hasta que actives la fecha y hora automáticas en los ajustes del teléfono.</div></div>
+      <button class="btn btn-primary btn-block" id="ckgo">${ic('refresh', 18)} Ya la corregí, volver a comprobar</button>`;
+    $('#ckgo').onclick = checkClock;
   }
   function pendingClose(db) {
     const c = db.records.filter(r => r.type === 'cierre' && r.driverId === me.id && r.status === 'por_liquidar').sort((a, b) => b.ts - a.ts)[0];
@@ -78,7 +104,19 @@
     if (!me) return renderLogin(v);
     const db = T.effectiveDb();
     lastTotal = balTotal(db);
-    if (needsHSE(db)) { if (screen !== 'hse') { screen = 'hse'; Hs = null; } return renderHSE(v, db); }
+    if (clockBad != null) return renderClock(v);
+    const sh0 = db.shifts[me.id], wait = !sh0 && pendingRec(db);
+    if (wait) { if (screen === 'hist') return renderHist(v, db); screen = 'home'; return renderWait(v, db); }
+    if (needsHSE(db)) {
+      if (screen === 'entrega' && D) return renderEntrega(v, db);
+      if (screen !== 'hse') { screen = 'hse'; Hs = null; }
+      // Guardia de varios días: la unidad sigue asignada; cada día se firma el checklist de esa misma unidad
+      if (!Hs && sh0 && sh0.unitId) {
+        const u = db.units.find(x => x.id === sh0.unitId), bl = u ? T.unitBlocks(db, u, db.users.find(x => x.id === me.id) || me) : ['La unidad ya no existe'];
+        Hs = bl.length ? { step: 'blocked', unitId: sh0.unitId, bl } : { step: 'check', unitId: sh0.unitId, ans: {}, obs: {}, keep: true };
+      }
+      return renderHSE(v, db);
+    }
     if (screen === 'hse' && Hs && Hs.switching) return renderHSE(v, db);
     if (screen === 'hse' || screen === 'success') screen = 'home';
     ({ home: renderHome, fuel: renderFuel, exp: renderExp, hist: renderHist, entrega: renderEntrega })[screen](v, db);
@@ -118,7 +156,9 @@
       if (!u || u.pass !== $('#lp').value) return err('Usuario o contraseña incorrectos.');
       if (u.active === false) return err('Usuario desactivado. Consulta con administración.');
       if (u.role !== 'chofer') return err('Este usuario es de oficina. Ingresa por el Panel Web.');
-      sessionStorage.setItem(SESS, u.id); me = u; screen = 'home'; doSync(); render();
+      const enter = () => { sessionStorage.setItem(SESS, u.id); me = T.load().users.find(x => x.id === u.id); screen = 'home'; doSync(); render(); };
+      if (u.tempPass) return T.askNewPass(u.id, enter);
+      enter();
     };
     $('#lgo').onclick = go;
     $('#lp').onkeydown = e => { if (e.key === 'Enter') go(); };
@@ -128,6 +168,16 @@
   function renderHSE(v, db) {
     if (!Hs) Hs = { step: 'unit', unitId: null, ans: {}, obs: {} };
     const last = lastOf(db, 'unitId');
+    if (Hs.step === 'blocked') {
+      const u = db.units.find(x => x.id === Hs.unitId);
+      v.innerHTML = `<div><div class="m-title">Tu unidad quedó bloqueada</div><div class="m-sub">${u ? esc(u.name) + ' · ' + esc(u.plate) : ''}</div></div>
+        <div class="alert-box">${ic('alert', 18)}<div>${Hs.bl.map(esc).join('<br>')}</div></div>
+        <div class="queue-note">${ic('truck', 18)} No puedes seguir operándola. Entrégala para tomar otra unidad o cerrar la guardia.</div>
+        <button class="btn btn-primary btn-block" data-switch="1">${ic('check', 18)} Entregar unidad</button>
+        <button class="btn btn-outline btn-block" data-close="1">${ic('lock', 18)} Entregar y cerrar guardia</button>
+        <button class="logout" data-logout="1">${ic('logout', 16)} Cerrar sesión · ${esc(me.name)}</button>`;
+      return;
+    }
     if (Hs.step === 'unit') {
       v.innerHTML = `
         ${Hs.switching ? `<button class="back" data-hseback="home">${ic('back', 18)} Inicio</button>` : ''}
@@ -145,8 +195,8 @@
     }
     const none = Hs.unitId === 'none', u = db.units.find(x => x.id === Hs.unitId);
     v.innerHTML = `
-      <button class="back" data-hseback="unit">${ic('back', 18)} Cambiar unidad</button>
-      <div><div class="m-title">${none ? 'Inicio de turno' : 'Checklist pre-operacional'}</div><div class="m-sub">${none ? 'Sin unidad de la empresa: no aplica el checklist del vehículo.' : `${esc(u.name)} · ${esc(u.plate)}`}</div></div>
+      ${Hs.keep ? `<button class="back" data-switch="1">${ic('back', 18)} Entregar y cambiar de unidad</button>` : `<button class="back" data-hseback="unit">${ic('back', 18)} Cambiar unidad</button>`}
+      <div><div class="m-title">${none ? 'Inicio de turno' : Hs.keep ? 'Checklist de hoy' : 'Checklist pre-operacional'}</div><div class="m-sub">${none ? 'Sin unidad de la empresa: no aplica el checklist del vehículo.' : `${esc(u.name)} · ${esc(u.plate)}`}</div></div>
       ${none ? `<div class="queue-note">${ic('wallet', 18)} En este turno solo podrás registrar gastos y viáticos. Si luego tomas una unidad, cámbiala desde el inicio.</div>`
       : `<div class="queue-note">${ic('lock', 18)} Combustible y viáticos quedan bloqueados hasta firmar.</div>
       ${T.HSE_ITEMS.map(it => `
@@ -196,7 +246,7 @@
     const rec = { type: 'hse', status: 'firmado', driverId: me.id, unitId: none ? null : Hs.unitId, noUnit: none, ts: Date.now(), lat: g.lat, lng: g.lng, gpsSim: g.sim, checks: { ...Hs.ans }, obs: { ...Hs.obs }, fails: fails.map(f => f.t), signature: sig.data() };
     try { T.submit(rec); } catch (e) { busy = false; return T.toast('Memoria de la demo llena. Restablece la demo desde el panel.', 'err'); }
     busy = false; Hs = null; screen = 'home';
-    T.toast(none ? 'Turno iniciado sin unidad: solo gastos.' : fails.length ? 'Turno iniciado. El supervisor fue notificado de las fallas.' : 'Checklist firmado. Turno iniciado.', fails.length ? '' : 'ok');
+    T.toast(none ? 'Turno iniciado sin unidad: solo gastos.' : fails.length ? 'Turno iniciado. La oficina fue notificada de las fallas.' : 'Checklist firmado. Turno iniciado.', fails.length ? '' : 'ok');
     render();
   }
 
@@ -228,14 +278,14 @@
         <button class="action" data-go="hist"><span class="ic">${ic('list', 22)}</span><span style="flex:1">Mis registros</span>${nts.length ? `<span class="cnt-badge">${nts.length}</span>` : ''}</button>
         <button class="action" data-close="1"><span class="ic">${ic('lock', 22)}</span><span>Cerrar guardia</span></button>
       </div>
-      <div class="gps-row"><span style="display:flex;gap:5px;align-items:center">${ic('pin', 14)} Ubicación</span>
-        <div class="seg"><button data-gps="0" class="${!T.useRealGPS() ? 'on' : ''}">Simulada</button><button data-gps="1" class="${T.useRealGPS() ? 'on' : ''}">GPS real</button></div></div>
+      ${isMobile() ? '' : `<div class="gps-row"><span style="display:flex;gap:5px;align-items:center">${ic('pin', 14)} Ubicación (solo en computadora)</span>
+        <div class="seg"><button data-gps="0" class="${!T.useRealGPS() ? 'on' : ''}">Simulada</button><button data-gps="1" class="${T.useRealGPS() ? 'on' : ''}">GPS real</button></div></div>`}
       <button class="logout" data-logout="1">${ic('logout', 16)} Cerrar sesión · ${esc(me.name)}</button>`;
   }
 
   /* ---------- Combustible ---------- */
   function newFuel(db) {
-    return { unitId: db.shifts[me.id].unitId || db.units[0].id, projectId: lastOf(db, 'projectId') || db.projects[0].id, dispatch: 'externa', currency: 'ves', method: 'pago_movil', amount: '', reading: '', liters: '', photos: {}, lastAttempt: null };
+    return { unitId: db.shifts[me.id].unitId || db.units[0].id, projectId: defProject(db), dispatch: 'externa', currency: 'ves', method: 'pago_movil', amount: '', reading: '', liters: '', photos: {}, lastAttempt: null };
   }
   const fuelFallback = db => F.dispatch === 'externa' ? db.projects.find(p => p.id === F.projectId) : db.patio;
   function fuelCheck(db) {
@@ -268,24 +318,31 @@
   }
   function renderFuel(v, db) {
     if (!F) F = newFuel(db);
-    const u = db.units.find(x => x.id === F.unitId), ext = F.dispatch === 'externa', isKm = u.kind === 'km';
+    const u = db.units.find(x => x.id === F.unitId), patioOk = u.fuel === db.tank.fuel;
+    if (!patioOk) F.dispatch = 'externa';
+    const ext = F.dispatch === 'externa', isKm = u.kind === 'km';
     const bal = db.balances[me.id];
     v.innerHTML = `
       <button class="back" data-go="home">${ic('back', 18)} Inicio</button>
       <div><div class="m-title">Cargar combustible</div><div class="m-sub">Todos los campos y las dos fotos son obligatorios.</div></div>
       <div>
       <div class="field"><label>Unidad</label><select class="select" id="fu">${(db.shifts[me.id] && db.shifts[me.id].unitId ? db.units.filter(x => x.id === db.shifts[me.id].unitId) : db.units).map(x => `<option value="${x.id}" ${x.id === F.unitId ? 'selected' : ''}>${esc(x.name)} · ${esc(x.plate)}</option>`).join('')}</select></div>
-      <div class="field"><label>Centro de costo / Proyecto / Taladro</label><select class="select" id="fp">${db.projects.map(p => `<option value="${p.id}" ${p.id === F.projectId ? 'selected' : ''}>${esc(p.name)} · ${esc(p.area)}</option>`).join('')}</select></div>
+      <div class="field"><label>Centro de costo / Proyecto / Taladro</label><select class="select" id="fp">${db.projects.filter(p => p.active !== false).map(p => `<option value="${p.id}" ${p.id === F.projectId ? 'selected' : ''}>${esc(p.name)} · ${esc(p.area)}</option>`).join('')}</select></div>
       <div class="hint" style="margin:-6px 0 14px">${ic('droplet', 13)} Combustible de esta unidad: <b>${T.FUEL[u.fuel] || '—'}</b></div>
-      <div class="field"><label>Tipo de despacho</label><div class="seg">
+      ${patioOk ? `<div class="field"><label>Tipo de despacho</label><div class="seg">
         <button data-k="dispatch" data-v="externa" class="${ext ? 'on' : ''}">Estación externa</button>
-        <button data-k="dispatch" data-v="interna" class="${!ext ? 'on' : ''}">Tanque de patio</button></div></div>
+        <button data-k="dispatch" data-v="interna" class="${!ext ? 'on' : ''}">Tanque de patio</button></div></div>` : `<div class="hint" style="margin:-6px 0 14px">El tanque del patio es de ${(T.FUEL[db.tank.fuel] || '').toLowerCase()}: esta unidad solo carga en estación externa.</div>`}
       ${ext ? `
         <div class="field"><label>Moneda</label>${curSeg(F)}</div>
         <div class="field"><label>Método de pago</label>${methodSeg(F)}</div>
         <div class="field"><label>Monto pagado</label><input class="input" id="fa" inputmode="decimal" placeholder="0,00" value="${esc(F.amount)}">
-          <span class="hint">Saldo disponible: ${T.fmtMoney(F.currency, bal[F.currency])}</span></div>` : `
+          <span class="hint">Saldo disponible: ${T.fmtMoney(F.currency, bal[F.currency])}</span></div>
+        <div class="field"><label>N° de factura o recibo</label><input class="input" id="fi" placeholder="Ej. 00012345" value="${esc(F.invoice || '')}"></div>` : `
         <div class="queue-note" style="margin-bottom:14px">${ic('droplet', 18)} Despacho propio de la empresa: no descuenta de tu saldo.</div>`}
+      <div class="field"><label>¿Llenaste el tanque?</label><div class="seg">
+        <button data-k="full" data-v="si" class="${F.full !== 'no' ? 'on' : ''}">Sí, tanque lleno</button>
+        <button data-k="full" data-v="no" class="${F.full === 'no' ? 'on' : ''}">No, carga parcial</button></div>
+        <span class="hint">El rendimiento se calcula de tanque lleno a tanque lleno.</span></div>
       <div class="field"><label>${isKm ? 'Kilometraje actual (odómetro)' : 'Horas de motor (horómetro)'}</label>
         <input class="input" id="fr" inputmode="decimal" placeholder="${isKm ? 'Ej. ' + (u.last + 350) : 'Ej. ' + (u.last + 8)}" value="${esc(F.reading)}">
         <span class="hint">Última lectura registrada: ${fmtRead(u.kind, u.last)}${u.kind === 'h' && u.lastTs ? ` · hace ${T.fmtNum(Math.max(0, (Date.now() - u.lastTs) / 3600e3), 1)} h de reloj` : ''}</span></div>
@@ -298,7 +355,7 @@
       ${photoBtn('tablero', '1. Tomar foto del tablero', isKm ? 'Odómetro visible y legible' : 'Horómetro visible y legible', F.photos.tablero)}
       ${photoBtn('surtidor', '2. Tomar foto del surtidor / factura', ext ? 'Litros y monto visibles' : 'Contador del tanque de patio', F.photos.surtidor)}
       <button class="btn btn-primary btn-block" id="fgo">${ic('cloud', 18)} Enviar registro</button>
-      <p class="hint" style="text-align:center">${T.isOnline() ? 'Llega al panel del supervisor al instante.' : 'Sin señal: se guarda en el teléfono y se envía solo.'}</p>`;
+      <p class="hint" style="text-align:center">${T.isOnline() ? 'Llega al panel de la oficina al instante.' : 'Sin señal: se guarda en el teléfono y se envía solo.'}</p>`;
     $('#fu').onchange = e => { F.unitId = e.target.value; F.photos = {}; render(); };
     $('#fp').onchange = e => F.projectId = e.target.value;
     $('#fgo').onclick = submitFuel;
@@ -317,12 +374,13 @@
         top();
       }
       $('#fAlert').scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return T.toast('Envío bloqueado. El intento quedó registrado para el supervisor.', 'err', 4200);
+      return T.toast('Envío bloqueado. El intento quedó registrado para la oficina.', 'err', 4200);
     }
     const missing = [];
     if (isNaN(c.r)) missing.push(c.u.kind === 'km' ? 'kilometraje' : 'horómetro');
     if (isNaN(c.l) || c.l <= 0) missing.push('litros');
     if (ext && (isNaN(c.a) || c.a <= 0)) missing.push('monto');
+    if (ext && !(F.invoice || '').trim()) missing.push('número de factura');
     if (missing.length) return T.toast('Falta: ' + missing.join(', '), 'err');
     if (c.other.length) return T.toast(c.other[0], 'err');
     if (!F.photos.tablero || !F.photos.surtidor) return T.toast('Faltan las fotos obligatorias', 'err');
@@ -330,7 +388,8 @@
     const rec = {
       type: 'fuel', status: 'pendiente', driverId: me.id, unitId: F.unitId, projectId: F.projectId, ts: Date.now(),
       lat: at.lat, lng: at.lng, gpsSim: at.sim, dispatch: F.dispatch,
-      currency: ext ? F.currency : 'usd', method: ext ? F.method : '', amount: ext ? c.a : 0, reading: c.r, liters: c.l,
+      currency: ext ? F.currency : 'usd', method: ext ? F.method : '', amount: ext ? c.a : 0, reading: c.r, liters: c.l, full: F.full !== 'no',
+      ...(ext ? { invoice: F.invoice.trim() } : {}),
       photos: { tablero: F.photos.tablero.src, surtidor: F.photos.surtidor.src }
     };
     let res;
@@ -339,7 +398,7 @@
   }
 
   /* ---------- Gastos / viáticos ---------- */
-  function newExp(db) { return { category: 'Comida', currency: 'ves', method: 'pago_movil', amount: '', reason: '', projectId: lastOf(db, 'projectId') || db.projects[0].id, photo: null }; }
+  function newExp(db) { return { category: 'Comida', currency: 'ves', method: 'pago_movil', amount: '', reason: '', projectId: defProject(db), photo: null }; }
   function renderExp(v, db) {
     if (!E) E = newExp(db);
     const bal = db.balances[me.id][E.currency];
@@ -352,8 +411,9 @@
       <div class="field"><label>Método</label>${methodSeg(E)}</div>
       <div class="field"><label>Monto</label><input class="input" id="ea" inputmode="decimal" placeholder="0,00" value="${esc(E.amount)}">
         <span class="hint" id="eah"></span></div>
+      <div class="field"><label>N° de factura o recibo</label><input class="input" id="ei" placeholder="Ej. 00012345" value="${esc(E.invoice || '')}"></div>
       <div class="field"><label>Motivo</label><input class="input" id="er" placeholder="Ej. almuerzo de la cuadrilla" value="${esc(E.reason)}"></div>
-      <div class="field"><label>Centro de costo / Proyecto</label><select class="select" id="ep">${db.projects.map(p => `<option value="${p.id}" ${p.id === E.projectId ? 'selected' : ''}>${esc(p.name)} · ${esc(p.area)}</option>`).join('')}</select></div>
+      <div class="field"><label>Centro de costo / Proyecto</label><select class="select" id="ep">${db.projects.filter(p => p.active !== false).map(p => `<option value="${p.id}" ${p.id === E.projectId ? 'selected' : ''}>${esc(p.name)} · ${esc(p.area)}</option>`).join('')}</select></div>
       </div>
       <div id="eAlert"></div>
       ${photoBtn('recibo', 'Tomar foto del recibo', 'Factura o nota de entrega legible', E.photo)}
@@ -373,9 +433,10 @@
     if (busy) return;
     const db = T.effectiveDb(), a = num(E.amount);
     if (isNaN(a) || a <= 0) return T.toast('Indica el monto', 'err');
+    if (!(E.invoice || '').trim()) return T.toast('Indica el número de factura o recibo', 'err');
     if (!E.reason.trim()) return T.toast('Indica el motivo del gasto', 'err');
     if (!E.photo) return T.toast('Falta la foto del recibo', 'err');
-    const rec = { type: 'expense', status: 'pendiente', driverId: me.id, projectId: E.projectId, ts: Date.now(), lat: E.photo.lat, lng: E.photo.lng, gpsSim: E.photo.sim, category: E.category, currency: E.currency, method: E.method, amount: a, reason: E.reason.trim(), photo: E.photo.src };
+    const rec = { type: 'expense', status: 'pendiente', driverId: me.id, projectId: E.projectId, ts: Date.now(), lat: E.photo.lat, lng: E.photo.lng, gpsSim: E.photo.sim, category: E.category, currency: E.currency, method: E.method, amount: a, invoice: E.invoice.trim(), reason: E.reason.trim(), photo: E.photo.src };
     let res;
     try { res = T.submit(rec); } catch (e) { return T.toast('Memoria de la demo llena. Restablece la demo desde el panel.', 'err'); }
     E = null; showSuccess(res, 'Gasto registrado', db.balances[me.id][rec.currency] - a, rec.currency);
@@ -494,7 +555,7 @@
         try { T.submit({ type: 'intento', status: 'pendiente', driverId: me.id, unitId: D.unitId, projectId: lastOf(db, 'projectId'), ts: Date.now(), lat: g.lat, lng: g.lng, gpsSim: g.sim, liters: null, reading: c.r, reason: 'Intento bloqueado en entrega de unidad: ' + c.fraud.join(' ') }); } catch (e) { }
         top();
       }
-      return T.toast('Entrega bloqueada. El intento quedó registrado para el supervisor.', 'err', 4200);
+      return T.toast('Entrega bloqueada. El intento quedó registrado para la oficina.', 'err', 4200);
     }
     if (!D.estado) return T.toast('Indica el estado de la unidad', 'err');
     if (D.estado === 'novedad' && !D.obs.trim()) return T.toast('Describe la novedad', 'err');
@@ -506,7 +567,7 @@
     busy = false;
     const then = D.then; D = null;
     T.toast('Unidad entregada.', 'ok');
-    if (then === 'cierre') { screen = 'home'; render(); return closeShift(); }
+    if (then === 'cierre') { Hs = null; screen = 'home'; render(); return closeShift(); }
     Hs = { step: 'unit', unitId: null, ans: {}, obs: {}, switching: true }; screen = 'hse'; window.scrollTo(0, 0); render();
   }
 
@@ -536,7 +597,7 @@
     $('#view').innerHTML = `<div class="card success">
       <div class="big ${q ? 'warn' : ''}">${ic(q ? 'cloud' : 'check', 38)}</div>
       <div class="m-title">${title}</div>
-      <p class="muted">${q ? 'Sin señal: quedó guardado en el teléfono con fecha, hora y GPS. Se enviará solo al recuperar la conexión.' : 'Enviado. El supervisor ya lo ve en el panel.'}</p>
+      <p class="muted">${q ? 'Sin señal: quedó guardado en el teléfono con fecha, hora y GPS. Se enviará solo al recuperar la conexión.' : 'Enviado. La oficina ya lo ve en el panel.'}</p>
       ${note ? `<p>${esc(note)}</p>` : ''}
       ${after != null ? (after < -0.004 ? `<p>La empresa te debe: <b>${T.fmtMoney(cur, -after)}</b></p>` : `<p>Saldo restante: <b>${T.fmtMoney(cur, after)}</b></p>`) : ''}
       <button class="btn btn-primary btn-block" id="okgo">Volver al inicio</button></div>`;
@@ -578,11 +639,13 @@
       if (id === 'fa') F.amount = e.target.value;
       if (id === 'fr') F.reading = e.target.value;
       if (id === 'fl') F.liters = e.target.value;
+      if (id === 'fi') { F.invoice = e.target.value; return; }
       showFuelAlert(T.effectiveDb());
     }
     if (screen === 'exp' && E) {
       if (id === 'ea') { E.amount = e.target.value; expHint(T.effectiveDb()); }
       if (id === 'er') E.reason = e.target.value;
+      if (id === 'ei') E.invoice = e.target.value;
     }
     if (screen === 'hse' && Hs && e.target.dataset.o) Hs.obs[e.target.dataset.o] = e.target.value;
     if (screen === 'entrega' && D) {
@@ -605,6 +668,8 @@
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
 
+  if (isMobile()) T.setRealGPS(true);
+  checkClock(); setInterval(checkClock, 5 * 60e3); window.addEventListener('online', checkClock);
   me = loadMe();
   if (me) doSync();
   render();
