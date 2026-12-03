@@ -135,9 +135,9 @@
       ${none ? `<div class="queue-note">${ic('wallet', 18)} En este turno solo podrás registrar gastos y viáticos. Si luego tomas una unidad, cámbiala desde el inicio.</div>`
       : `<div class="queue-note">${ic('lock', 18)} Combustible y viáticos quedan bloqueados hasta firmar.</div>
       ${T.HSE_ITEMS.map(it => `
-        <div class="card check-item">
+        <div class="card check-item ${Hs.ans[it.id] === 'ok' ? 'is-ok' : Hs.ans[it.id] === 'falla' ? 'is-bad' : ''}">
           <h4>${it.t}</h4><p>${it.d}</p>
-          <div class="seg"><button class="ok ${Hs.ans[it.id] === 'ok' ? 'on' : ''}" data-a="${it.id}" data-v="ok">${ic('check', 16)} Conforme</button><button class="bad ${Hs.ans[it.id] === 'falla' ? 'on' : ''}" data-a="${it.id}" data-v="falla">${ic('x', 16)} Falla</button></div>
+          <div class="chk"><button class="ok ${Hs.ans[it.id] === 'ok' ? 'on' : ''}" data-a="${it.id}" data-v="ok"><span class="i">${ic('check', 15)}</span>Conforme</button><button class="bad ${Hs.ans[it.id] === 'falla' ? 'on' : ''}" data-a="${it.id}" data-v="falla"><span class="i">${ic('x', 15)}</span>Falla</button></div>
           <textarea class="input ${Hs.ans[it.id] === 'falla' ? '' : 'hidden'}" style="margin-top:10px" data-o="${it.id}" placeholder="Describe la falla">${esc(Hs.obs[it.id] || '')}</textarea>
         </div>`).join('')}`}
       <div class="card" style="padding:14px">
@@ -467,6 +467,7 @@
       Hs.ans[t.dataset.a] = t.dataset.v;
       const card = t.closest('.check-item');
       card.querySelectorAll('[data-a]').forEach(b => b.classList.toggle('on', b.dataset.v === t.dataset.v));
+      card.classList.toggle('is-ok', t.dataset.v === 'ok'); card.classList.toggle('is-bad', t.dataset.v === 'falla');
       card.querySelector('textarea').classList.toggle('hidden', t.dataset.v !== 'falla');
     }
   });

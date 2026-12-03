@@ -241,3 +241,18 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 }
 .linkbtn{background:none;border:0;padding:0 2px;color:var(--navy2);font-weight:700;font-size:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 [data-theme="night"] .linkbtn{color:#D9D4FF}
+/* Checklist: botones Conforme / Falla */
+.chk{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.chk button{min-height:52px;border-radius:12px;border:1.5px solid var(--border);background:var(--card);color:var(--head);font-weight:700;font-size:15px;display:flex;align-items:center;justify-content:center;gap:9px;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.chk button .i{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;border:1.5px solid currentColor;flex:none}
+.chk .ok .i{color:var(--navy2)}
+.chk .bad .i{color:var(--brand-red)}
+.chk .ok.on{background:var(--navy);border-color:var(--navy);color:#fff}
+.chk .bad.on{background:var(--brand-red);border-color:var(--brand-red);color:#fff}
+.chk button.on .i{color:#fff;background:rgba(255,255,255,.18);border-color:transparent}
+.check-item{border-left:4px solid var(--border);transition:border-color .15s}
+.check-item.is-ok{border-left-color:var(--navy)}
+.check-item.is-bad{border-left-color:var(--brand-red)}
+[data-theme="night"] .chk .ok .i{color:#D9D4FF}
+[data-theme="night"] .chk .ok.on{background:#2B1A8F;border-color:#4A37C9}
+[data-theme="night"] .check-item.is-ok{border-left-color:#4A37C9}
