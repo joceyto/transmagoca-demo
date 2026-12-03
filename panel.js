@@ -252,7 +252,9 @@
           <div class="r"><span class="muted">Viáticos $</span><b class="num">${T.fmtUSD(b.usd.viat)}</b></div>
           <div class="r"><span class="muted">Combustible Bs.</span><b class="num">${T.fmtVES(b.ves.comb)}</b></div>
           <div class="r"><span class="muted">Viáticos Bs.</span><b class="num">${T.fmtVES(b.ves.viat)}</b></div>
-          <div class="r" style="margin-top:4px"><span style="font-weight:600">Por reintegrar al cierre</span><b class="num" style="color:var(--head)">${T.fmtUSD(b.usd.comb + b.usd.viat)} · ${T.fmtVES(b.ves.comb + b.ves.viat)}</b></div></div>`;
+          <div style="margin-top:8px;font-weight:600;font-size:13px">Por reintegrar al cierre</div>
+          <div class="r"><span class="muted">Dólares</span><b class="num" style="color:var(--head)">${T.fmtUSD(b.usd.comb + b.usd.viat)}</b></div>
+          <div class="r"><span class="muted">Bolívares</span><b class="num" style="color:var(--head)">${T.fmtVES(b.ves.comb + b.ves.viat)}</b></div></div>`;
       }).join('')}</div>
       <div class="grid2">
         <div class="card panel-card"><h2>Recargar saldo</h2><p class="desc">El chofer lo ve en su app al instante.</p>

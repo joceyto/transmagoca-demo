@@ -405,7 +405,7 @@
         <div><span>Combustible $</span><b class="num">${T.fmtUSD(b.usd.comb)}</b></div><div><span>Combustible Bs.</span><b class="num">${T.fmtVES(b.ves.comb)}</b></div>
         <div><span>Viáticos $</span><b class="num">${T.fmtUSD(b.usd.viat)}</b></div><div><span>Viáticos Bs.</span><b class="num">${T.fmtVES(b.ves.viat)}</b></div>
       </div>
-      <div class="queue-note" style="margin-bottom:16px;flex-direction:column;align-items:flex-start;gap:2px"><span>Debes reintegrar a caja:</span><span style="font-size:20px;font-weight:800">${T.fmtUSD(b.usd.comb + b.usd.viat)} · ${T.fmtVES(b.ves.comb + b.ves.viat)}</span></div>
+      <div class="queue-note" style="margin-bottom:16px;flex-direction:column;align-items:flex-start;gap:2px"><span>Debes reintegrar a caja:</span><div style="display:flex;justify-content:space-between;width:100%;font-size:19px;font-weight:800;margin-top:4px"><span>Dólares</span><span class="num">${T.fmtUSD(b.usd.comb + b.usd.viat)}</span></div><div style="display:flex;justify-content:space-between;width:100%;font-size:19px;font-weight:800"><span>Bolívares</span><span class="num">${T.fmtVES(b.ves.comb + b.ves.viat)}</span></div></div>
       <div style="display:flex;gap:10px"><button class="btn btn-outline" style="flex:1" id="cx">Cancelar</button><button class="btn btn-primary" style="flex:1" id="cok">Confirmar cierre</button></div></div>`;
     document.body.appendChild(o);
     o.querySelector('#cx').onclick = () => o.remove();
