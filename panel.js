@@ -127,7 +127,7 @@
         <div class="card metric ${nAlerts ? 'alert' : ''}"><div class="lbl">${ic('alert', 16)} Alertas pendientes</div><div class="val">${nAlerts}</div><div class="foot">Requieren revisión humana</div></div>
         <div class="card metric ${noHse ? 'warn' : ''}"><div class="lbl">${ic('truck', 16)} Flota operativa</div><div class="val">${onRoute} <small>en ruta</small></div><div class="foot">${noHse ? `<b class="warn-txt">${noHse} guardia${noHse === 1 ? '' : 's'} abierta${noHse === 1 ? '' : 's'} sin checklist HSE hoy</b>` : 'Guardias abiertas con checklist HSE de hoy'}</div></div>
       </div>
-      ${maintNotice(db)}${expNotice(db)}${tankNotice(db)}
+      ${(() => { const n = maintNotice(db) + expNotice(db) + tankNotice(db); return n ? `<div class="nb-grid">${n}</div>` : ''; })()}
       <div class="card filters">
         ${sel('date', 'Fecha', Object.entries(PERIOD).map(([k, t]) => k === 'hoy' ? [k, 'Hoy y pendientes'] : [k, t]), filt.date)}
         ${sel('driver', 'Chofer', [['', 'Todos'], ...db.users.filter(u => u.role === 'chofer').map(u => [u.id, u.name])], filt.driver)}
@@ -443,29 +443,34 @@
     const cls = t.m.state === 'over' ? 'b-red' : t.m.state === 'soon' ? 'b-amber' : 'b-green';
     return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="badge ${cls}">${t.txt}</span><span class="cell-sub">cada ${T.fmtNum(u.svc, 0)} ${u.kind === 'h' ? 'h' : 'km'}</span>${t.m.state !== 'ok' && isAdmin() ? `<button class="btn btn-outline btn-sm" data-svc="${u.id}">Servicio hecho</button>` : ''}</div>`;
   }
+  // Avisos del monitor: una lista vertical por tema, lo más urgente arriba
+  const NB_MAX = 4;
+  function noticeCard(icon, title, rows, tab, btn) {
+    if (!rows.length) return '';
+    const more = rows.length - NB_MAX;
+    return `<div class="card nb-card">
+      <div class="nb-head">${ic(icon, 17)}<span>${title}</span><span class="nb-count">${rows.length}</span></div>
+      <ul class="nb-list">${rows.slice(0, NB_MAX).map(r => `<li class="nb-row t-${r.tone}"><i class="nb-dot"></i><div class="nb-txt"><b>${esc(r.main)}</b>${r.sub ? `<span>${esc(r.sub)}</span>` : ''}</div><span class="nb-st">${esc(r.status)}</span></li>`).join('')}</ul>
+      <button class="nb-more" data-tab-go="${tab}">${more > 0 ? `Ver ${more} más` : btn} ${ic('chevron', 14)}</button></div>`;
+  }
   function maintNotice(db) {
-    const list = db.units.map(u => ({ u, t: maintText(u) })).filter(x => x.t && x.t.m.state !== 'ok');
-    if (!list.length) return '';
-    return `<div class="card" style="padding:14px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-color:rgba(245,158,11,.5)">
-      <span style="display:flex;gap:8px;align-items:center;font-weight:700;color:var(--head)">${ic('clock', 18)} Mantenimiento preventivo</span>
-      ${list.map(({ u, t }) => `<span class="badge ${t.m.state === 'over' ? 'b-red' : 'b-amber'}">${esc(u.name)} · ${t.txt}</span>`).join('')}
-      <button class="btn btn-outline btn-sm" data-tab-go="flota" style="margin-left:auto">Ver flota</button></div>`;
+    const rows = db.units.map(u => ({ u, t: maintText(u) })).filter(x => x.t && x.t.m.state !== 'ok')
+      .sort((a, b) => (a.t.m.state === 'over' ? 0 : 1) - (b.t.m.state === 'over' ? 0 : 1) || a.t.m.left / a.u.svc - b.t.m.left / b.u.svc)
+      .map(({ u, t }) => ({ tone: t.m.state === 'over' ? 'red' : 'amber', main: u.name, sub: `Servicio cada ${T.fmtNum(u.svc, 0)} ${u.kind === 'h' ? 'h' : 'km'}`, status: t.txt }));
+    return noticeCard('clock', 'Mantenimiento preventivo', rows, 'flota', 'Ver flota');
   }
   const EXP_CLS = { vencido: 'b-red', d15: 'b-orange', d30: 'b-amber', ok: 'b-green', none: 'b-gray' };
+  const EXP_TONE = { vencido: 'red', d15: 'orange', d30: 'amber' };
   function expNotice(db) {
-    const l = T.expirations(db); if (!l.length) return '';
-    return `<div class="card notice-bar" style="border-color:rgba(228,0,43,.45)">
-      <span class="nb-title">${ic('shield', 18)} Vencimientos</span>
-      ${l.map(e => `<span class="badge ${EXP_CLS[e.state]}">${esc(e.who)} · ${esc(e.what)} · ${e.state === 'vencido' ? 'vencido' : e.days + ' días'}</span>`).join('')}
-      <button class="btn btn-outline btn-sm" data-tab-go="${isAdmin() ? 'usuarios' : 'flota'}" style="margin-left:auto">Ver detalle</button></div>`;
+    const rows = T.expirations(db).map(e => ({ tone: EXP_TONE[e.state] || 'amber', main: e.who, sub: e.what, status: e.state === 'vencido' ? 'Vencido' : `Vence en ${e.days} días` }));
+    return noticeCard('shield', 'Vencimientos', rows, isAdmin() ? 'usuarios' : 'flota', 'Ver detalle');
   }
   function tankNotice(db) {
-    const t = T.tankStatus(db), msgs = [];
-    if (t.short) msgs.push(`<span class="badge b-red">Faltante en patio: ${T.fmtNum(-t.lastMed.diff, 0)} L en la medición del ${T.fmtDate(t.lastMed.ts)}</span>`);
-    if (t.state !== 'ok') msgs.push(`<span class="badge ${t.state === 'red' ? 'b-red' : 'b-amber'}">Tanque al ${T.fmtNum(t.pct * 100, 0)}% · ${T.fmtNum(t.level, 0)} L</span>`);
-    if (t.medDue) msgs.push(`<span class="badge b-amber">Medición semanal pendiente</span>`);
-    if (!msgs.length) return '';
-    return `<div class="card notice-bar" style="border-color:rgba(228,0,43,.45)"><span class="nb-title">${ic('droplet', 18)} Tanque del patio</span>${msgs.join('')}<button class="btn btn-outline btn-sm" data-tab-go="flota" style="margin-left:auto">Ver tanque</button></div>`;
+    const t = T.tankStatus(db), rows = [];
+    if (t.short) rows.push({ tone: 'red', main: 'Faltante en patio', sub: `Medición del ${T.fmtDate(t.lastMed.ts)}`, status: `${T.fmtNum(-t.lastMed.diff, 0)} L` });
+    if (t.state !== 'ok') rows.push({ tone: t.state === 'red' ? 'red' : 'amber', main: 'Nivel del tanque', sub: `${T.fmtNum(t.level, 0)} L disponibles`, status: `${T.fmtNum(t.pct * 100, 0)}%` });
+    if (t.medDue) rows.push({ tone: 'amber', main: 'Medición semanal', sub: 'Toca medir con la varilla', status: 'Pendiente' });
+    return noticeCard('droplet', 'Tanque del patio', rows, 'flota', 'Ver tanque');
   }
   function renderFlota(db, el) {
     const since = Date.now() - 30 * 864e5, t = T.tankStatus(db), adm = isAdmin();
