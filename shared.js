@@ -4,7 +4,7 @@
    en tiempo real mediante el evento "storage" (funciona entre pestañas y entre marcos). */
 (function () {
   'use strict';
-  const KEY = 'tmg_demo_v3', QKEY = 'tmg_queue_v2', THEME_KEY = 'tmg_theme', NET_KEY = 'tmg_net_off', GPS_KEY = 'tmg_gps_real';
+  const KEY = 'tmg_demo_v4', QKEY = 'tmg_queue_v2', THEME_KEY = 'tmg_theme', NET_KEY = 'tmg_net_off', GPS_KEY = 'tmg_gps_real';
 
   const pad = n => String(n).padStart(2, '0');
   const uid = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-5);
@@ -64,7 +64,7 @@
   /* ---------- Datos base ---------- */
   function baseData() {
     return {
-      version: 3,
+      version: 4,
       users: [
         { id: 'd1', user: 'jperez', pass: '1234', name: 'José Pérez', role: 'chofer' },
         { id: 'd2', user: 'lrodriguez', pass: '1234', name: 'Luis Rodríguez', role: 'chofer' },
@@ -74,8 +74,8 @@
       units: [
         { id: 'U1', name: 'Camioneta Toyota Hilux', plate: 'A12BC3D', kind: 'km', tank: 80, last: 151480, min: 6, max: 10 },
         { id: 'U2', name: 'Chuto Mack Granite', plate: 'A45KM8P', kind: 'km', tank: 400, last: 283200, min: 1.8, max: 3 },
-        { id: 'U3', name: 'Camión Vacuum International', plate: 'A77VC2T', kind: 'h', tank: 300, last: 8412, min: 12, max: 20 },
-        { id: 'U4', name: 'Retroexcavadora CAT 416F', plate: 'MAQ-0416', kind: 'h', tank: 160, last: 5194, min: 6, max: 10 },
+        { id: 'U3', name: 'Camión Vacuum International', plate: 'A77VC2T', kind: 'h', tank: 300, last: 8412, min: 12, max: 20, svc: 250, lastSvc: 8190 },
+        { id: 'U4', name: 'Retroexcavadora CAT 416F', plate: 'MAQ-0416', kind: 'h', tank: 160, last: 5194, min: 6, max: 10, svc: 250, lastSvc: 4950 },
         { id: 'U5', name: 'Toyota Land Cruiser', plate: 'A98LC5R', kind: 'km', tank: 90, last: 98760, min: 5, max: 8 }
       ],
       projects: [
@@ -109,6 +109,19 @@
   ];
 
   /* ---------- Reglas antifraude ---------- */
+  // Horas imposibles: el horómetro no puede subir más horas de las que pasaron en el reloj
+  function impossibleHours(u, reading, ts) {
+    if (u.kind !== 'h' || !u.lastTs || !(reading > u.last)) return null;
+    const diff = reading - u.last, el = (ts - u.lastTs) / 3600e3;
+    if (diff <= el + 0.5) return null;
+    return `Horas imposibles: el horómetro subió ${fmtNum(diff, 1)} h, pero desde la última lectura solo pasaron ${fmtNum(Math.max(el, 0), 1)} h de reloj`;
+  }
+  // Mantenimiento preventivo por horas (o km)
+  function maintStatus(u) {
+    if (!u.svc) return null;
+    const next = (u.lastSvc || 0) + u.svc, left = next - u.last, soonAt = Math.max(u.svc * 0.1, u.kind === 'h' ? 25 : 500);
+    return { next, left, state: left <= 0 ? 'over' : left <= soonAt ? 'soon' : 'ok' };
+  }
   function computeAlerts(db, r) {
     const a = [];
     const sh = db.shifts[r.driverId];
@@ -122,6 +135,8 @@
       if (perf != null && (perf < u.min || perf > u.max))
         a.push({ code: 'perf', msg: `Rendimiento anómalo: ${fmtNum(perf)} ${u.kind === 'km' ? 'km/L' : 'L/h'} (histórico de la unidad: ${fmtNum(u.min, 1)}–${fmtNum(u.max, 1)})` });
       if (r.liters > u.tank) a.push({ code: 'tank', msg: `Carga de ${fmtNum(r.liters, 0)} L supera la capacidad del tanque (${u.tank} L)` });
+      const imp = impossibleHours(u, r.reading, r.ts);
+      if (imp) a.push({ code: 'hours', msg: imp });
     }
     if (r.type === 'intento') a.push({ code: 'block', msg: r.reason });
     if (r.type === 'hse' && r.fails && r.fails.length) a.push({ code: 'hsefail', msg: 'Checklist con fallas: ' + r.fails.join(', ') });
@@ -137,7 +152,7 @@
       r.kind = u.kind;
       const diff = r.reading - u.last;
       r.perf = (diff > 0 && r.liters > 0) ? +(u.kind === 'km' ? diff / r.liters : r.liters / diff).toFixed(2) : null;
-      if (r.reading > u.last) u.last = r.reading;
+      if (r.reading > u.last) { u.last = r.reading; u.lastTs = r.ts; }
       if (r.dispatch === 'externa' && b) b[r.currency].comb = +(b[r.currency].comb - r.amount).toFixed(2);
     }
     if (r.type === 'expense' && b) b[r.currency].viat = +(b[r.currency].viat - r.amount).toFixed(2);
@@ -176,6 +191,7 @@
     const S = id => db.stations.find(s => s.id === id);
     const names = { d1: 'José Pérez', d2: 'Luis Rodríguez', d3: 'Carlos Marcano' };
     const ok = () => ({ niveles: 'ok', frenos: 'ok', luces: 'ok', extintor: 'ok' });
+    db.units.forEach(u => { u.lastTs = Y - 6 * H; });
     const recs = [];
 
     const hse = (driverId, unitId, ts, pid) => {
@@ -217,6 +233,9 @@
     fuel({ driverId: 'd2', unitId: 'U2', projectId: 'P2', ts: now - 4 * H, dispatch: 'interna', reading: 284110, liters: 395, currency: 'usd', amount: 0, method: '' });
     exp({ driverId: 'd1', projectId: 'P1', ts: now - 3.5 * H, category: 'Comida', currency: 'usd', method: 'efectivo', amount: 12, reason: 'Almuerzo en ruta', final: 'aprobado' });
     exp({ driverId: 'd2', projectId: 'P2', ts: now - 3.2 * H, category: 'Peaje', currency: 'ves', method: 'pago_movil', amount: 450, reason: 'Peaje vía Anaco – El Tigre' });
+    { const t = now - 2.6 * H, el = (t - (Y + 10.3 * H)) / H, rd = Math.ceil(5202 + el + 18);
+      recs.push({ id: uid(), type: 'intento', status: 'pendiente', driverId: 'd3', unitId: 'U4', projectId: 'P1', ts: t, ...jitter(db.patio, 0.08), gpsSim: true, liters: 90, reading: rd,
+        reason: `Intento bloqueado: el horómetro (${fmtNum(rd, 1)} h) subió ${fmtNum(rd - 5202, 1)} h, pero desde la última lectura solo pasaron ${fmtNum(el, 1)} h de reloj.` }); }
     fuel({ driverId: 'd3', unitId: 'U4', projectId: 'P1', ts: now - 2.5 * H, dispatch: 'interna', reading: 5210, liters: 140, currency: 'usd', amount: 0, method: '' });
     const e2 = S('E2');
     fuel({ driverId: 'd2', unitId: 'U3', projectId: 'P2', ts: now - 1.5 * H, dispatch: 'externa', stationId: 'E2', reading: 8420, liters: 120, currency: 'ves', amount: 3600, method: 'pago_movil', loc: { lat: +(e2.lat + 0.0205).toFixed(6), lng: +(e2.lng + 0.0081).toFixed(6) } });
@@ -233,7 +252,7 @@
 
   /* ---------- Almacenamiento ---------- */
   function load() {
-    try { const s = localStorage.getItem(KEY); if (s) { const d = JSON.parse(s); if (d && d.version === 3) return d; } } catch (e) { }
+    try { const s = localStorage.getItem(KEY); if (s) { const d = JSON.parse(s); if (d && d.version === 4) return d; } } catch (e) { }
     const d = seed(); save(d); return d;
   }
   function save(db) {
@@ -406,7 +425,7 @@
 
   window.TMG = {
     KEY, QKEY, uid, dayKey, fmtTime, fmtDate, fmtDateTime, fmtNum, fmtUSD, fmtVES, fmtMoney, clone, esc, haversine, jitter,
-    icon, HSE_ITEMS, TYPE, METHOD, load, save, reset, applyRecord, rejectRecord, computeAlerts,
+    icon, HSE_ITEMS, TYPE, METHOD, impossibleHours, maintStatus, load, save, reset, applyRecord, rejectRecord, computeAlerts,
     getQueue, isOnline, isForcedOffline, setForcedOffline, effectiveDb, submit, sync,
     currentTheme, applyTheme, toggleTheme, useRealGPS, setRealGPS, getGPS,
     demoPhoto, photoSrc, stampFile, describe, statusBadge, toast, lightbox

@@ -209,6 +209,7 @@
     const r = num(F.reading), l = num(F.liters), a = num(F.amount);
     const fraud = [], other = [];
     if (!isNaN(l) && l > u.tank) fraud.push(`${T.fmtNum(l, 1)} L supera la capacidad del tanque de ${u.name} (${u.tank} L).`);
+    if (!isNaN(r)) { const imp = T.impossibleHours(u, r, Date.now()); if (imp) fraud.push(imp.replace('Horas imposibles: el', 'Las horas de motor no cuadran: el') + '.'); }
     if (!isNaN(r) && r <= u.last) fraud.push(`${u.kind === 'km' ? 'El kilometraje' : 'El horómetro'} (${fmtRead(u.kind, r)}) debe ser mayor a la última lectura (${fmtRead(u.kind, u.last)}).`);
     if (F.dispatch === 'externa' && !isNaN(a)) {
       const bal = db.balances[me.id][F.currency].comb;
@@ -221,7 +222,7 @@
     if (!box) return c;
     box.innerHTML = all.length ? `<div class="alert-box">${ic('alert', 18)}<div>${all.map(esc).join('<br>')}</div></div>` : '';
     $('#fl') && $('#fl').classList.toggle('bad', c.fraud.some(m => m.includes(' L supera')));
-    $('#fr') && $('#fr').classList.toggle('bad', c.fraud.some(m => m.includes('debe ser mayor')));
+    $('#fr') && $('#fr').classList.toggle('bad', c.fraud.some(m => m.includes('debe ser mayor') || m.includes('no cuadran')));
     $('#fa') && $('#fa').classList.toggle('bad', c.other.length > 0);
     return c;
   }
@@ -251,7 +252,7 @@
         <div class="queue-note" style="margin-bottom:14px">${ic('droplet', 18)} Despacho propio de la empresa: no descuenta de tu saldo.</div>`}
       <div class="field"><label>${isKm ? 'Kilometraje actual (odómetro)' : 'Horas de motor (horómetro)'}</label>
         <input class="input" id="fr" inputmode="decimal" placeholder="${isKm ? 'Ej. ' + (u.last + 350) : 'Ej. ' + (u.last + 8)}" value="${esc(F.reading)}">
-        <span class="hint">Última lectura registrada: ${fmtRead(u.kind, u.last)}</span></div>
+        <span class="hint">Última lectura registrada: ${fmtRead(u.kind, u.last)}${u.kind === 'h' && u.lastTs ? ` · hace ${T.fmtNum(Math.max(0, (Date.now() - u.lastTs) / 3600e3), 1)} h de reloj` : ''}</span></div>
       <div class="field"><label>Litros despachados</label>
         <input class="input" id="fl" inputmode="decimal" placeholder="0" value="${esc(F.liters)}">
         <span class="hint">Capacidad del tanque: ${u.tank} L</span></div>
