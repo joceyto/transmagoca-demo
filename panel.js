@@ -35,8 +35,8 @@
 
   /* ---------- Login ---------- */
   function renderLogin() {
-    $('#root').innerHTML = `<div class="p-login"><div class="card">
-      <div class="brand" style="color:var(--head);margin-bottom:22px"><div class="mark">T</div><div>TRANSMAGOCA<small style="color:var(--muted);opacity:1">Panel de supervisión</small></div></div>
+    $('#root').innerHTML = `<div class="p-login"><img class="logo" src="logo-blanco.svg" alt="TRANSMAGOCA"><div class="card">
+      <h2 style="font-size:18px;color:var(--head);margin-bottom:4px">Panel de supervisión</h2><p class="hint" style="margin-bottom:20px">Acceso solo para personal autorizado.</p>
       <div class="field"><label>Usuario</label><input class="input" id="lu" autocomplete="username" autocapitalize="none"></div>
       <div class="field"><label>Contraseña</label><input class="input" id="lp" type="password" autocomplete="current-password"></div>
       <div id="lerr" class="alert-box hidden" style="margin-bottom:12px"></div>
@@ -64,7 +64,7 @@
     const now = new Date();
     $('#root').innerHTML = `<div class="p-layout">
       <nav class="p-side">
-        <div class="brand"><div class="mark">T</div><div>TRANSMAGOCA<small>Panel de supervisión</small></div></div>
+        <div class="logo-wrap"><img class="logo" src="logo-blanco.svg" alt="TRANSMAGOCA"><div class="side-sub">Panel de supervisión</div></div>
         <button class="nav-btn ${tab === 'monitor' ? 'on' : ''}" data-tab="monitor">${ic('activity', 19)} Monitoreo${nAlerts ? `<span class="cnt">${nAlerts}</span>` : ''}</button>
         <button class="nav-btn ${tab === 'saldos' ? 'on' : ''}" data-tab="saldos">${ic('wallet', 19)} Saldos y viáticos</button>
         <button class="nav-btn ${tab === 'flota' ? 'on' : ''}" data-tab="flota">${ic('truck', 19)} Flota</button>
@@ -212,10 +212,10 @@
       if (openId !== id || !$('#map')) return;
       map = L.map('map', { scrollWheelZoom: false, attributionControl: true }).setView([r.lat, r.lng], 15);
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
-      const pt = L.circleMarker([r.lat, r.lng], { radius: 9, color: '#fff', weight: 3, fillColor: (r.alerts && r.alerts.length) ? '#EF4444' : '#002855', fillOpacity: 1 }).addTo(map).bindPopup(`<b>${esc(d.driver)}</b><br>${T.fmtDateTime(r.ts)}`);
+      const pt = L.circleMarker([r.lat, r.lng], { radius: 9, color: '#fff', weight: 3, fillColor: (r.alerts && r.alerts.length) ? '#EF4444' : '#180161', fillOpacity: 1 }).addTo(map).bindPopup(`<b>${esc(d.driver)}</b><br>${T.fmtDateTime(r.ts)}`);
       if (r.type === 'fuel' && r.dispatch === 'externa' && st) {
         L.circle([st.lat, st.lng], { radius: db.gpsRadiusKm * 1000, color: '#FFB81C', weight: 2, fillColor: '#FFB81C', fillOpacity: .15 }).addTo(map);
-        L.circleMarker([st.lat, st.lng], { radius: 7, color: '#002855', weight: 2, fillColor: '#FFB81C', fillOpacity: 1 }).addTo(map).bindTooltip(st.name);
+        L.circleMarker([st.lat, st.lng], { radius: 7, color: '#180161', weight: 2, fillColor: '#FFB81C', fillOpacity: 1 }).addTo(map).bindTooltip(st.name);
         map.fitBounds(L.latLngBounds([[r.lat, r.lng], [st.lat, st.lng]]).pad(0.35));
       }
       pt.openPopup();
@@ -375,27 +375,40 @@
     XLSX.writeFile(wb, stampName('xlsx'));
     T.toast(`Excel generado · ${list.length} registros (${period})`, 'ok');
   }
-  function exportPDF(db, list, period) {
+  let logoPng = null;
+  function loadLogo() {
+    if (logoPng) return logoPng;
+    logoPng = new Promise(res => {
+      const img = new Image();
+      img.onload = () => { const c = document.createElement('canvas'); c.width = 1496; c.height = 132; c.getContext('2d').drawImage(img, 0, 0, 1496, 132); res(c.toDataURL('image/png')); };
+      img.onerror = () => res(null);
+      img.src = 'logo-blanco.svg';
+    });
+    return logoPng;
+  }
+  async function exportPDF(db, list, period) {
     if (!window.jspdf) return T.toast('No se pudo cargar el generador de PDF (revisa la conexión)', 'err');
     const doc = new jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' });
     const W = doc.internal.pageSize.getWidth(), m = money(list);
-    doc.setFillColor(0, 40, 85); doc.rect(0, 0, W, 64, 'F');
+    doc.setFillColor(24, 1, 97); doc.rect(0, 0, W, 64, 'F');
     doc.setFillColor(255, 184, 28); doc.rect(0, 64, W, 4, 'F');
-    doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text('TRANSMAGOCA', 36, 32);
+    const lg = await loadLogo();
+    doc.setTextColor(255, 255, 255);
+    if (lg) doc.addImage(lg, 'PNG', 36, 17, 170, 15); else { doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text('TRANSMAGOCA', 36, 32); }
     doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.text(`Reporte de combustible, viáticos y HSE · ${period} · generado ${T.fmtDateTime(Date.now())}`, 36, 50);
-    doc.setTextColor(0, 40, 85); doc.setFontSize(11);
+    doc.setTextColor(24, 1, 97); doc.setFontSize(11);
     const al = list.filter(r => r.alerts && r.alerts.length).length;
     doc.text(`Litros: ${T.fmtNum(m.liters, 0)} L     Gasto: ${T.fmtUSD(m.usd)}  ·  ${T.fmtVES(m.ves)}     Registros: ${list.length}     Con alerta: ${al}`, 36, 92);
     const body = list.map(r => { const d = T.describe(db, r); return [`${T.fmtDate(r.ts)} ${T.fmtTime(r.ts)}`, T.TYPE[r.type], d.driver, r.unitId ? d.unit : '', r.projectId ? d.project : '', d.detail, d.amount || '', r.status, (r.alerts || []).map(a => a.msg).join(' · ')]; });
     doc.autoTable({
       startY: 106, head: [['Fecha', 'Tipo', 'Chofer', 'Unidad', 'Proyecto', 'Detalle', 'Monto', 'Estado', 'Alertas']], body,
-      styles: { fontSize: 7.5, cellPadding: 4, overflow: 'linebreak' }, headStyles: { fillColor: [0, 40, 85], textColor: 255 },
+      styles: { fontSize: 7.5, cellPadding: 4, overflow: 'linebreak' }, headStyles: { fillColor: [24, 1, 97], textColor: 255 },
       columnStyles: { 0: { cellWidth: 70 }, 5: { cellWidth: 150 }, 8: { cellWidth: 150 } },
       didParseCell: h => { if (h.section === 'body' && list[h.row.index] && list[h.row.index].alerts && list[h.row.index].alerts.length) { h.cell.styles.fillColor = [254, 226, 226]; if (h.column.index === 8) h.cell.styles.textColor = [185, 28, 28]; } },
       margin: { left: 36, right: 36 }
     });
     const byP = groupBy(db, list, 'projectId', k => (db.projects.find(p => p.id === k) || {}).name || k);
-    doc.autoTable({ startY: doc.lastAutoTable.finalY + 20, head: [['Centro de costo / Proyecto', 'Registros', 'Litros', 'Gasto $', 'Gasto Bs.', 'Con alerta']], body: byP.map(o => [o.name, o.n, T.fmtNum(o.liters, 0) + ' L', T.fmtUSD(o.usd), T.fmtVES(o.ves), o.alerts]), styles: { fontSize: 8.5 }, headStyles: { fillColor: [0, 40, 85] }, margin: { left: 36, right: 36 } });
+    doc.autoTable({ startY: doc.lastAutoTable.finalY + 20, head: [['Centro de costo / Proyecto', 'Registros', 'Litros', 'Gasto $', 'Gasto Bs.', 'Con alerta']], body: byP.map(o => [o.name, o.n, T.fmtNum(o.liters, 0) + ' L', T.fmtUSD(o.usd), T.fmtVES(o.ves), o.alerts]), styles: { fontSize: 8.5 }, headStyles: { fillColor: [24, 1, 97] }, margin: { left: 36, right: 36 } });
     doc.save(stampName('pdf'));
     T.toast(`PDF generado · ${list.length} registros (${period})`, 'ok');
   }

@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TRANSMAGOCA · Demo en vivo</title>
-<link rel="icon" href="icon.svg">
+
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
@@ -12,7 +14,7 @@
 <script>TMG.applyTheme()</script>
 <style>
   html,body{height:100%;overflow:hidden}
-  .bar{height:56px;background:#002855;display:flex;align-items:center;justify-content:space-between;padding:0 18px;gap:12px}
+  .bar{height:56px;background:#180161;display:flex;align-items:center;justify-content:space-between;padding:0 18px;gap:12px}
   .bar .tips{color:#C9D7E8;font-size:13px;display:flex;gap:18px;flex-wrap:wrap}
   .bar .tips b{color:#FFB81C}
   .bar a{color:#fff;text-decoration:none;font-weight:600;font-size:13px}
@@ -32,7 +34,7 @@
 </head>
 <body>
 <div class="bar">
-  <a href="index.html" class="brand"><div class="mark">T</div><div>TRANSMAGOCA<small>Demo en vivo</small></div></a>
+  <a href="index.html" title="Inicio"><img src="logo-blanco.svg" alt="TRANSMAGOCA" style="height:14px;display:block"></a>
   <div class="tips"><span><b>1.</b> Entra como chofer y firma el checklist</span><span><b>2.</b> Registra combustible o un gasto</span><span><b>3.</b> Míralo llegar al panel</span><span><b>Extra:</b> toca "En línea" para simular sin señal</span></div>
   <button class="icon-btn" data-theme-icon onclick="TMG.toggleTheme()" title="Modo día / noche"></button>
 </div>

@@ -28,20 +28,19 @@
   /* ---------- Encabezado ---------- */
   function top() {
     const q = T.getQueue().length, on = T.isOnline();
+    $('#top').classList.toggle('hidden', !me);
+    if (!me) { $('#top').innerHTML = ''; return; }
     $('#top').innerHTML = `
-      <div class="brand"><div class="mark">T</div><div>TRANSMAGOCA<small>${me ? esc(me.name) : 'App de campo'}</small></div></div>
+      <img class="logo" src="logo-blanco.svg" alt="TRANSMAGOCA">
       <div class="right">
-        ${me ? `<button class="net ${on ? '' : 'off'}" id="netBtn" title="Simular pérdida de señal"><span class="dot"></span>${on ? 'En línea' : 'Sin señal' + (q ? ` (${q})` : '')}</button>` : ''}
+        <button class="net ${on ? '' : 'off'}" id="netBtn" title="${on ? 'En línea · tocar para simular sin señal' : 'Sin señal · tocar para reconectar'}"><span class="dot"></span><span class="${on ? 'lbl' : ''}">${on ? 'En línea' : 'Sin señal' + (q ? ` (${q})` : '')}</span></button>
         <button class="icon-btn" id="themeBtn" data-theme-icon title="Modo día / noche"></button>
-        ${me ? `<button class="icon-btn" id="outBtn" title="Salir">${ic('logout', 19)}</button>` : ''}
       </div>`;
     T.applyTheme();
     $('#themeBtn').onclick = () => T.toggleTheme();
-    if (me) {
-      $('#netBtn').onclick = toggleNet;
-      $('#outBtn').onclick = () => { sessionStorage.removeItem(SESS); me = null; screen = 'home'; F = E = Hs = null; render(); };
-    }
+    $('#netBtn').onclick = toggleNet;
   }
+  function logout() { sessionStorage.removeItem(SESS); me = null; screen = 'home'; F = E = Hs = null; render(); }
   function toggleNet() {
     if (T.isOnline()) {
       T.setForcedOffline(true);
@@ -78,6 +77,11 @@
   function renderLogin(v) {
     const users = T.load().users.filter(u => u.role === 'chofer');
     v.innerHTML = `
+      <div class="login-hero">
+        <button class="icon-btn hero-theme" id="themeBtn2" data-theme-icon title="Modo día / noche"></button>
+        <img class="logo" src="logo-blanco.svg" alt="TRANSMAGOCA">
+        <div class="hero-sub">Control de flota, combustible y HSE</div>
+      </div>
       <div class="login-wrap">
         <div><div class="m-title">Inicio de turno</div><div class="m-sub">Ingresa con el usuario asignado por administración.</div></div>
         <div class="card" style="padding:18px">
@@ -92,6 +96,7 @@
           <p class="hint" style="margin-top:8px">Contraseña: 1234. No hay registro público: los usuarios los crea la oficina.</p>
         </div>
       </div>`;
+    T.applyTheme(); $('#themeBtn2').onclick = () => T.toggleTheme();
     v.querySelectorAll('[data-fill]').forEach(b => b.onclick = () => { $('#lu').value = b.dataset.fill; $('#lp').value = '1234'; });
     const go = () => {
       const u = T.load().users.find(x => x.user === $('#lu').value.trim().toLowerCase());
@@ -134,7 +139,7 @@
     const r = c.getBoundingClientRect();
     c.width = r.width * dpr; c.height = r.height * dpr;
     const x = c.getContext('2d'); x.scale(dpr, dpr);
-    x.strokeStyle = '#002855'; x.lineWidth = 2.6; x.lineCap = 'round'; x.lineJoin = 'round';
+    x.strokeStyle = '#180161'; x.lineWidth = 2.6; x.lineCap = 'round'; x.lineJoin = 'round';
     let down = false, last = null, len = 0;
     const pos = e => { const b = c.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
     c.onpointerdown = e => { down = true; last = pos(e); c.setPointerCapture(e.pointerId); onDraw(); };
@@ -188,7 +193,7 @@
       </div>
       <div class="gps-row"><span style="display:flex;gap:5px;align-items:center">${ic('pin', 14)} Ubicación</span>
         <div class="seg"><button data-gps="0" class="${!T.useRealGPS() ? 'on' : ''}">Simulada</button><button data-gps="1" class="${T.useRealGPS() ? 'on' : ''}">GPS real</button></div></div>
-      <p class="hint">Demo: "Simulada" ubica los registros en el campo (Anzoátegui). "GPS real" usa la ubicación de este dispositivo.</p>`;
+      <button class="logout" data-logout="1">${ic('logout', 16)} Cerrar sesión · ${esc(me.name)}</button>`;
   }
 
   /* ---------- Combustible ---------- */
@@ -434,10 +439,11 @@
 
   /* ---------- Eventos delegados ---------- */
   $('#view').addEventListener('click', async e => {
-    const t = e.target.closest('[data-go],[data-k],[data-photo],[data-cat],[data-gps],[data-a],[data-close]');
+    const t = e.target.closest('[data-go],[data-k],[data-photo],[data-cat],[data-gps],[data-a],[data-close],[data-logout]');
     if (!t) return;
     if (t.dataset.go) { screen = t.dataset.go; if (screen === 'fuel') F = null; if (screen === 'exp') E = null; return render(); }
     if (t.dataset.close) return closeShift();
+    if (t.dataset.logout) return logout();
     if (t.dataset.k) { const S = screen === 'fuel' ? F : E; S[t.dataset.k] = t.dataset.v; if (screen === 'fuel' && t.dataset.k === 'dispatch') delete F.photos.surtidor; return render(); }
     if (t.dataset.cat) { E.category = t.dataset.cat; return render(); }
     if (t.dataset.photo) return takePhoto(t.dataset.photo);

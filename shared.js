@@ -305,7 +305,7 @@
   /* ---------- Fotos: estampado de metadatos ---------- */
   function stamp(ctx, w, h, p) {
     const bh = Math.round(h * 0.13), fs = Math.round(bh * 0.3);
-    ctx.fillStyle = 'rgba(0,20,45,.82)'; ctx.fillRect(0, h - bh, w, bh);
+    ctx.fillStyle = 'rgba(14,4,52,.82)'; ctx.fillRect(0, h - bh, w, bh);
     ctx.fillStyle = '#FFB81C'; ctx.fillRect(0, h - bh, Math.round(w * 0.012), bh);
     ctx.fillStyle = '#fff'; ctx.font = `700 ${fs}px Inter, Arial, sans-serif`; ctx.textBaseline = 'middle';
     ctx.fillText('TRANSMAGOCA · ' + (p.label || 'Foto'), Math.round(w * 0.03), h - bh * 0.68);
@@ -348,7 +348,7 @@
       x.restore(); x.textAlign = 'left';
     } else if (p.demo === 'firma') {
       x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
-      x.strokeStyle = '#002855'; x.lineWidth = 6; x.lineCap = 'round'; x.lineJoin = 'round';
+      x.strokeStyle = '#180161'; x.lineWidth = 6; x.lineCap = 'round'; x.lineJoin = 'round';
       let s = 0; for (const ch of (p.name || 'x')) s += ch.charCodeAt(0);
       const rnd = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
       x.beginPath(); x.moveTo(130, 330);
