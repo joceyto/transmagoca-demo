@@ -380,7 +380,7 @@
     if (logoPng) return logoPng;
     logoPng = new Promise(res => {
       const img = new Image();
-      img.onload = () => { const c = document.createElement('canvas'); c.width = 1496; c.height = 132; c.getContext('2d').drawImage(img, 0, 0, 1496, 132); res(c.toDataURL('image/png')); };
+      img.onload = () => { const c = document.createElement('canvas'); c.width = 1496; c.height = 188; c.getContext('2d').drawImage(img, 0, 0, 1496, 188); res(c.toDataURL('image/png')); };
       img.onerror = () => res(null);
       img.src = 'logo-blanco.svg';
     });
@@ -391,11 +391,10 @@
     const doc = new jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' });
     const W = doc.internal.pageSize.getWidth(), m = money(list);
     doc.setFillColor(24, 1, 97); doc.rect(0, 0, W, 64, 'F');
-    doc.setFillColor(228, 0, 43); doc.rect(0, 64, W, 3, 'F');
-    const lg = await loadLogo();
+        const lg = await loadLogo();
     doc.setTextColor(255, 255, 255);
-    if (lg) doc.addImage(lg, 'PNG', 36, 17, 170, 15); else { doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text('TRANSMAGOCA', 36, 32); }
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.text(`Reporte de combustible, viáticos y HSE · ${period} · generado ${T.fmtDateTime(Date.now())}`, 36, 50);
+    if (lg) doc.addImage(lg, 'PNG', 36, 12, 170, 21.4); else { doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text('TRANSMAGOCA', 36, 32); }
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.text(`Reporte de combustible, viáticos y HSE · ${period} · generado ${T.fmtDateTime(Date.now())}`, 36, 52);
     doc.setTextColor(24, 1, 97); doc.setFontSize(11);
     const al = list.filter(r => r.alerts && r.alerts.length).length;
     doc.text(`Litros: ${T.fmtNum(m.liters, 0)} L     Gasto: ${T.fmtUSD(m.usd)}  ·  ${T.fmtVES(m.ves)}     Registros: ${list.length}     Con alerta: ${al}`, 36, 92);
