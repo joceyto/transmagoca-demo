@@ -269,11 +269,7 @@
       const other = unitsInUse(db, r.driverId)[r.unitId];
       if (other) a.push({ code: 'conflict', msg: `Tomó una unidad que ya tenía asignada ${other} (registro hecho sin señal)` });
     }
-    if (r.invoice) {
-      const k = String(r.invoice).trim().toLowerCase();
-      const dup = db.records.find(x => x.id !== r.id && x.invoice && String(x.invoice).trim().toLowerCase() === k && x.status !== 'rechazado');
-      if (dup) { const du = db.users.find(x => x.id === dup.driverId); a.push({ code: 'dup', msg: `Factura N° ${r.invoice} ya fue registrada por ${du ? du.name : 'otro chofer'} el ${fmtDate(dup.ts)}` }); }
-    }
+    if (r.noInvoice) a.push({ code: 'nofact', msg: 'Gasto sin factura: revisar la foto del soporte' });
     if (r.gpsDenied) a.push({ code: 'gps', msg: 'Registro sin GPS real: el teléfono no dio la ubicación' });
     if (r.type === 'entrega') {
       const u = db.units.find(x => x.id === r.unitId);
@@ -405,7 +401,7 @@
     };
     const exp = o => {
       const loc = jitter(P(o.projectId), 2);
-      recs.push(Object.assign({ id: uid(), type: 'expense', status: 'pendiente', gpsSim: true, invoice: 'N-' + (inv += 53) }, o, loc, {
+      recs.push(Object.assign({ id: uid(), type: 'expense', status: 'pendiente', gpsSim: true }, o.noInvoice ? {} : { invoice: 'N-' + (inv += 53) }, o, loc, {
         photo: { demo: 'recibo', title: o.category, amount: fmtMoney(o.currency, o.amount), label: 'Recibo · ' + o.category, ts: o.ts, ...loc }
       }));
     };
@@ -438,7 +434,7 @@
     recs.push({ id: uid(), type: 'intento', status: 'pendiente', driverId: 'd2', unitId: 'U2', projectId: 'P2', ts: now - 4.15 * H, ...jitter(db.patio, 0.08), gpsSim: true, liters: 450, reading: 284110, reason: 'Intento bloqueado: 450 L supera la capacidad del tanque de Chuto Mack Granite (400 L)' });
     fuel({ driverId: 'd2', unitId: 'U2', projectId: 'P2', ts: now - 4 * H, dispatch: 'interna', reading: 284110, liters: 395, currency: 'usd', amount: 0, method: '' });
     exp({ driverId: 'd1', projectId: 'P1', ts: now - 3.5 * H, category: 'Comida', currency: 'usd', method: 'efectivo', amount: 12, reason: 'Almuerzo en ruta', final: 'aprobado' });
-    exp({ driverId: 'd2', projectId: 'P2', ts: now - 3.2 * H, category: 'Peaje', currency: 'ves', method: 'pago_movil', amount: 450, reason: 'Peaje vía Anaco – El Tigre' });
+    exp({ driverId: 'd2', projectId: 'P2', ts: now - 3.2 * H, category: 'Peaje', currency: 'ves', method: 'pago_movil', amount: 450, noInvoice: true, reason: 'Peaje vía Anaco – El Tigre' });
     { const t = now - 2.6 * H, el = (t - (Y + 10.3 * H)) / H, rd = Math.ceil(5202 + el + 18);
       recs.push({ id: uid(), type: 'intento', status: 'pendiente', driverId: 'd3', unitId: 'U4', projectId: 'P1', ts: t, ...jitter(db.patio, 0.08), gpsSim: true, liters: 90, reading: rd,
         reason: `Intento bloqueado: el horómetro (${fmtNum(rd, 1)} h) subió ${fmtNum(rd - 5202, 1)} h, pero desde la última lectura solo pasaron ${fmtNum(el, 1)} h de reloj.` }); }

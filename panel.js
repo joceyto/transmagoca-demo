@@ -183,14 +183,14 @@
       kv.push(['Tanque', r.full === false ? 'Carga parcial: no calcula rendimiento' : r.perfLiters != null ? `Lleno · ${T.fmtNum(r.perfLiters, 1)} L desde el último llenado (${T.fmtNum(r.perfFrom, k === 'km' ? 0 : 1)} ${k === 'km' ? 'km' : 'h'})` : 'Lleno']);
       kv.push([k === 'km' ? 'Odómetro' : 'Horómetro', `${k === 'km' ? T.fmtNum(r.prevReading, 0) + ' → ' + T.fmtNum(r.reading, 0) + ' km' : T.fmtNum(r.prevReading, 1) + ' → ' + T.fmtNum(r.reading, 1) + ' h'}`]);
       kv.push(['Rendimiento', r.perf != null ? `${T.fmtNum(r.perf)} ${k === 'km' ? 'km/L' : 'L/h'} (esperado ${T.fmtNum(u.min, 1)}–${T.fmtNum(u.max, 1)})` : '—']);
-      if (r.dispatch === 'externa') kv.push(['Monto', `${T.fmtMoney(r.currency, r.amount)} · ${T.METHOD[r.method] || ''}`], ['Factura N°', r.invoice || '—'], ['Precio por litro', r.liters > 0 ? `${T.fmtMoney(r.currency, r.amount / r.liters)}${r.currency === 'ves' ? ' · equivale a ' + T.fmtUSD(T.eqUsd(db, r) / r.liters) : ''}` : '—']);
+      if (r.dispatch === 'externa') kv.push(['Monto', `${T.fmtMoney(r.currency, r.amount)} · ${T.METHOD[r.method] || ''}`], ['Factura N°', r.noInvoice ? 'Sin factura' : (r.invoice || '—')], ['Precio por litro', r.liters > 0 ? `${T.fmtMoney(r.currency, r.amount / r.liters)}${r.currency === 'ves' ? ' · equivale a ' + T.fmtUSD(T.eqUsd(db, r) / r.liters) : ''}` : '—']);
       else kv.push(['Costo del combustible de patio', r.cost != null ? T.fmtUSD(r.cost) : '—']);
       photos = `<div><div class="h3">Evidencia fotográfica</div><div class="photos">
         <figure data-img="tablero"><img src="${T.photoSrc(r.photos.tablero)}" alt=""><figcaption>${k === 'km' ? 'Odómetro' : 'Horómetro'} (tablero)</figcaption></figure>
         <figure data-img="surtidor"><img src="${T.photoSrc(r.photos.surtidor)}" alt=""><figcaption>Surtidor / factura</figcaption></figure></div></div>`;
     }
     if (r.type === 'expense') {
-      kv.push(['Categoría', r.category], ['Factura N°', r.invoice || '—'], ['Monto', T.fmtMoney(r.currency, r.amount) + (r.currency === 'ves' ? ' · equivale a ' + T.fmtUSD(T.eqUsd(db, r)) : '')], ['Método', T.METHOD[r.method] || r.method], ['Motivo', r.reason]);
+      kv.push(['Categoría', r.category], ['Factura N°', r.noInvoice ? 'Sin factura' : (r.invoice || '—')], ['Monto', T.fmtMoney(r.currency, r.amount) + (r.currency === 'ves' ? ' · equivale a ' + T.fmtUSD(T.eqUsd(db, r)) : '')], ['Método', T.METHOD[r.method] || r.method], ['Motivo', r.reason]);
       photos = `<div><div class="h3">Recibo</div><div class="photos"><figure data-img="photo"><img src="${T.photoSrc(r.photo)}" alt=""><figcaption>Factura / nota de entrega</figcaption></figure></div></div>`;
     }
     if (r.type === 'hse' && r.noUnit) {
@@ -806,7 +806,7 @@
       const d = T.describe(db, r), k = r.kind || ((db.units.find(u => u.id === r.unitId) || {}).kind);
       return {
         Fecha: T.fmtDate(r.ts), Hora: T.fmtTime(r.ts), Tipo: T.TYPE[r.type], Chofer: d.driver, Unidad: r.unitId ? d.unit : '', Proyecto: r.projectId ? d.project : '',
-        Detalle: d.detail, 'Factura / Ref.': r.invoice || r.ref || '', Litros: r.type === 'fuel' ? r.liters : '', Lectura: r.type === 'fuel' ? r.reading : '',
+        Detalle: d.detail, 'Factura / Ref.': r.noInvoice ? 'Sin factura' : (r.invoice || r.ref || ''), Litros: r.type === 'fuel' ? r.liters : '', Lectura: r.type === 'fuel' ? r.reading : '',
         Rendimiento: r.perf != null ? `${r.perf} ${k === 'km' ? 'km/L' : 'L/h'}` : '',
         Moneda: (r.type === 'expense' || (r.type === 'fuel' && r.dispatch === 'externa') || r.type === 'recarga') ? (r.currency === 'usd' ? 'USD' : 'VES') : '',
         Monto: (r.type === 'expense' || (r.type === 'fuel' && r.dispatch === 'externa') || r.type === 'recarga') ? r.amount : '',

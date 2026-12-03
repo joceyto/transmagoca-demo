@@ -34,6 +34,11 @@
     if (!l.some(n => !n.seen)) return;
     l.forEach(n => n.seen = true); T.save(db);
   }
+  // Factura: número o "sin factura" (queda marcado para revisión)
+  const invField = (S, id) => `<div class="field"><label>Factura o recibo</label><div class="seg">
+      <button data-k="noinv" data-v="0" class="${S.noinv !== '1' ? 'on' : ''}">Con factura</button>
+      <button data-k="noinv" data-v="1" class="${S.noinv === '1' ? 'on' : ''}">Sin factura</button></div>
+      ${S.noinv === '1' ? '<span class="hint">La oficina revisará el gasto con la foto que tomes del soporte.</span>' : `<input class="input" id="${id}" style="margin-top:8px" placeholder="N° de factura. Ej. 00012345" value="${esc(S.invoice || '')}">`}</div>`;
   const pendingRec = db => db.records.filter(r => r.type === 'cierre' && r.driverId === me.id && r.status === 'por_liquidar').sort((a, b) => b.ts - a.ts)[0] || null;
   function renderWait(v, db) {
     const c = pendingRec(db), b = db.balances[me.id] || { usd: 0, ves: 0 };
@@ -337,7 +342,7 @@
         <div class="field"><label>Método de pago</label>${methodSeg(F)}</div>
         <div class="field"><label>Monto pagado</label><input class="input" id="fa" inputmode="decimal" placeholder="0,00" value="${esc(F.amount)}">
           <span class="hint">Saldo disponible: ${T.fmtMoney(F.currency, bal[F.currency])}</span></div>
-        <div class="field"><label>N° de factura o recibo</label><input class="input" id="fi" placeholder="Ej. 00012345" value="${esc(F.invoice || '')}"></div>` : `
+        ${invField(F, 'fi')}` : `
         <div class="queue-note" style="margin-bottom:14px">${ic('droplet', 18)} Despacho propio de la empresa: no descuenta de tu saldo.</div>`}
       <div class="field"><label>¿Llenaste el tanque?</label><div class="seg">
         <button data-k="full" data-v="si" class="${F.full !== 'no' ? 'on' : ''}">Sí, tanque lleno</button>
@@ -380,7 +385,7 @@
     if (isNaN(c.r)) missing.push(c.u.kind === 'km' ? 'kilometraje' : 'horómetro');
     if (isNaN(c.l) || c.l <= 0) missing.push('litros');
     if (ext && (isNaN(c.a) || c.a <= 0)) missing.push('monto');
-    if (ext && !(F.invoice || '').trim()) missing.push('número de factura');
+    if (ext && F.noinv !== '1' && !(F.invoice || '').trim()) missing.push('número de factura');
     if (missing.length) return T.toast('Falta: ' + missing.join(', '), 'err');
     if (c.other.length) return T.toast(c.other[0], 'err');
     if (!F.photos.tablero || !F.photos.surtidor) return T.toast('Faltan las fotos obligatorias', 'err');
@@ -389,7 +394,7 @@
       type: 'fuel', status: 'pendiente', driverId: me.id, unitId: F.unitId, projectId: F.projectId, ts: Date.now(),
       lat: at.lat, lng: at.lng, gpsSim: at.sim, dispatch: F.dispatch,
       currency: ext ? F.currency : 'usd', method: ext ? F.method : '', amount: ext ? c.a : 0, reading: c.r, liters: c.l, full: F.full !== 'no',
-      ...(ext ? { invoice: F.invoice.trim() } : {}),
+      ...(ext ? (F.noinv === '1' ? { noInvoice: true } : { invoice: F.invoice.trim() }) : {}),
       photos: { tablero: F.photos.tablero.src, surtidor: F.photos.surtidor.src }
     };
     let res;
@@ -411,7 +416,7 @@
       <div class="field"><label>Método</label>${methodSeg(E)}</div>
       <div class="field"><label>Monto</label><input class="input" id="ea" inputmode="decimal" placeholder="0,00" value="${esc(E.amount)}">
         <span class="hint" id="eah"></span></div>
-      <div class="field"><label>N° de factura o recibo</label><input class="input" id="ei" placeholder="Ej. 00012345" value="${esc(E.invoice || '')}"></div>
+      ${invField(E, 'ei')}
       <div class="field"><label>Motivo</label><input class="input" id="er" placeholder="Ej. almuerzo de la cuadrilla" value="${esc(E.reason)}"></div>
       <div class="field"><label>Centro de costo / Proyecto</label><select class="select" id="ep">${db.projects.filter(p => p.active !== false).map(p => `<option value="${p.id}" ${p.id === E.projectId ? 'selected' : ''}>${esc(p.name)} · ${esc(p.area)}</option>`).join('')}</select></div>
       </div>
@@ -433,10 +438,10 @@
     if (busy) return;
     const db = T.effectiveDb(), a = num(E.amount);
     if (isNaN(a) || a <= 0) return T.toast('Indica el monto', 'err');
-    if (!(E.invoice || '').trim()) return T.toast('Indica el número de factura o recibo', 'err');
+    if (E.noinv !== '1' && !(E.invoice || '').trim()) return T.toast('Indica el número de factura o marca "Sin factura"', 'err');
     if (!E.reason.trim()) return T.toast('Indica el motivo del gasto', 'err');
     if (!E.photo) return T.toast('Falta la foto del recibo', 'err');
-    const rec = { type: 'expense', status: 'pendiente', driverId: me.id, projectId: E.projectId, ts: Date.now(), lat: E.photo.lat, lng: E.photo.lng, gpsSim: E.photo.sim, category: E.category, currency: E.currency, method: E.method, amount: a, invoice: E.invoice.trim(), reason: E.reason.trim(), photo: E.photo.src };
+    const rec = { type: 'expense', status: 'pendiente', driverId: me.id, projectId: E.projectId, ts: Date.now(), lat: E.photo.lat, lng: E.photo.lng, gpsSim: E.photo.sim, category: E.category, currency: E.currency, method: E.method, amount: a, ...(E.noinv === '1' ? { noInvoice: true } : { invoice: E.invoice.trim() }), reason: E.reason.trim(), photo: E.photo.src };
     let res;
     try { res = T.submit(rec); } catch (e) { return T.toast('Memoria de la demo llena. Restablece la demo desde el panel.', 'err'); }
     E = null; showSuccess(res, 'Gasto registrado', db.balances[me.id][rec.currency] - a, rec.currency);
