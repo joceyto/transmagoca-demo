@@ -116,6 +116,12 @@
     if (diff <= el + 0.5) return null;
     return `Horas imposibles: el horómetro subió ${fmtNum(diff, 1)} h, pero desde la última lectura solo pasaron ${fmtNum(Math.max(el, 0), 1)} h de reloj`;
   }
+  // Unidades en uso por otros choferes hoy
+  function unitsInUse(db, exceptDriver) {
+    const m = {}, today = dayKey(Date.now());
+    Object.entries(db.shifts).forEach(([d, sh]) => { if (d !== exceptDriver && sh && sh.day === today && sh.unitId) { const us = db.users.find(x => x.id === d); m[sh.unitId] = us ? us.name : d; } });
+    return m;
+  }
   // Mantenimiento preventivo por horas (o km)
   function maintStatus(u) {
     if (!u.svc) return null;
@@ -138,6 +144,11 @@
       const imp = impossibleHours(u, r.reading, r.ts);
       if (imp) a.push({ code: 'hours', msg: imp });
     }
+    if (r.type === 'entrega') {
+      const u = db.units.find(x => x.id === r.unitId);
+      if (u) { const imp = impossibleHours(u, r.reading, r.ts); if (imp) a.push({ code: 'hours', msg: imp }); }
+      if (r.estado === 'novedad') a.push({ code: 'novedad', msg: 'Entregó la unidad con novedad: ' + (r.obs || '') });
+    }
     if (r.type === 'intento') a.push({ code: 'block', msg: r.reason });
     if (r.type === 'hse' && r.fails && r.fails.length) a.push({ code: 'hsefail', msg: 'Checklist con fallas: ' + r.fails.join(', ') });
     return a;
@@ -156,7 +167,12 @@
       if (r.dispatch === 'externa' && b) b[r.currency].comb = +(b[r.currency].comb - r.amount).toFixed(2);
     }
     if (r.type === 'expense' && b) b[r.currency].viat = +(b[r.currency].viat - r.amount).toFixed(2);
-    if (r.type === 'hse') db.shifts[r.driverId] = { day: dayKey(r.ts), ts: r.ts, unitId: r.unitId };
+    if (r.type === 'hse') { const prev = db.shifts[r.driverId], day = dayKey(r.ts); db.shifts[r.driverId] = { day, ts: prev && prev.day === day ? prev.ts : r.ts, unitId: r.unitId }; }
+    if (r.type === 'entrega') {
+      const u = db.units.find(x => x.id === r.unitId);
+      if (u) { r.prevReading = u.last; r.kind = u.kind; if (r.reading > u.last) { u.last = r.reading; u.lastTs = r.ts; } }
+      if (db.shifts[r.driverId]) db.shifts[r.driverId].unitId = null;
+    }
     if (r.type === 'recarga') {
       if (!db.balances[r.driverId]) db.balances[r.driverId] = { usd: { comb: 0, viat: 0 }, ves: { comb: 0, viat: 0 } };
       const bb = db.balances[r.driverId][r.currency];
@@ -389,7 +405,7 @@
   }
 
   /* ---------- Textos ---------- */
-  const TYPE = { fuel: 'Combustible', expense: 'Viático', hse: 'Checklist HSE', intento: 'Intento bloqueado', recarga: 'Recarga de saldo', cierre: 'Cierre de guardia' };
+  const TYPE = { fuel: 'Combustible', expense: 'Viático', hse: 'Checklist HSE', intento: 'Intento bloqueado', recarga: 'Recarga de saldo', cierre: 'Cierre de guardia', entrega: 'Entrega de unidad' };
   const METHOD = { efectivo: 'Efectivo', pago_movil: 'Pago Móvil / Transf.', otro: 'Otro' };
   function describe(db, r) {
     const u = db.units.find(x => x.id === r.unitId), p = db.projects.find(x => x.id === r.projectId), d = db.users.find(x => x.id === r.driverId);
@@ -403,10 +419,11 @@
     else if (r.type === 'intento') detail = r.reason;
     else if (r.type === 'recarga') { detail = r.pocket === 'comb' ? 'Saldo para combustible' : 'Saldo para viáticos'; amount = '+ ' + fmtMoney(r.currency, r.amount); }
     else if (r.type === 'cierre') { detail = `Reintegra ${fmtUSD(r.retUsd)} y ${fmtVES(r.retVes)}`; }
+    else if (r.type === 'entrega') { const k = r.kind || (u && u.kind); detail = `Lectura final ${k === 'h' ? fmtNum(r.reading, 1) + ' h' : fmtNum(r.reading, 0) + ' km'} · ${r.estado === 'novedad' ? 'Con novedad: ' + (r.obs || '') : 'Sin novedad'}`; }
     return { driver: d ? d.name : '—', unit: u ? u.name : '—', project: p ? p.name : '—', detail, amount };
   }
   function statusBadge(r) {
-    const m = { pendiente: ['b-amber', 'Pendiente'], aprobado: ['b-green', 'Aprobado'], rechazado: ['b-red', 'Rechazado'], firmado: ['b-blue', 'Firmado'], revisado: ['b-gray', 'Revisado'], aplicado: ['b-blue', 'Aplicado'], cerrado: ['b-gray', 'Cerrado'] };
+    const m = { pendiente: ['b-amber', 'Pendiente'], aprobado: ['b-green', 'Aprobado'], rechazado: ['b-red', 'Rechazado'], firmado: ['b-blue', 'Firmado'], revisado: ['b-gray', 'Revisado'], aplicado: ['b-blue', 'Aplicado'], cerrado: ['b-gray', 'Cerrado'], entregada: ['b-blue', 'Entregada'] };
     const [c, t] = m[r.status] || ['b-gray', r.status];
     return `<span class="badge ${c}">${t}</span>`;
   }
@@ -425,7 +442,7 @@
 
   window.TMG = {
     KEY, QKEY, uid, dayKey, fmtTime, fmtDate, fmtDateTime, fmtNum, fmtUSD, fmtVES, fmtMoney, clone, esc, haversine, jitter,
-    icon, HSE_ITEMS, TYPE, METHOD, impossibleHours, maintStatus, load, save, reset, applyRecord, rejectRecord, computeAlerts,
+    icon, HSE_ITEMS, TYPE, METHOD, impossibleHours, maintStatus, unitsInUse, load, save, reset, applyRecord, rejectRecord, computeAlerts,
     getQueue, isOnline, isForcedOffline, setForcedOffline, effectiveDb, submit, sync,
     currentTheme, applyTheme, toggleTheme, useRealGPS, setRealGPS, getGPS,
     demoPhoto, photoSrc, stampFile, describe, statusBadge, toast, lightbox

@@ -8,7 +8,7 @@
   const rep = { period: '7' };
   let seen = new Set(), fresh = new Set();
 
-  const TYPE_BADGE = { fuel: 'b-blue', expense: 'b-amber', hse: 'b-green', intento: 'b-red', recarga: 'b-gray', cierre: 'b-gray' };
+  const TYPE_BADGE = { fuel: 'b-blue', expense: 'b-amber', hse: 'b-green', intento: 'b-red', recarga: 'b-gray', cierre: 'b-gray', entrega: 'b-blue' };
   const isToday = ts => T.dayKey(ts) === T.dayKey(Date.now());
   const activeAlert = r => r.alerts && r.alerts.length && r.status === 'pendiente';
   function inPeriod(ts, sel) {
@@ -110,7 +110,7 @@
         ${sel('driver', 'Chofer', [['', 'Todos'], ...db.users.filter(u => u.role === 'chofer').map(u => [u.id, u.name])], filt.driver)}
         ${sel('unit', 'Vehículo', [['', 'Todos'], ...db.units.map(u => [u.id, u.name])], filt.unit)}
         ${sel('project', 'Proyecto / Taladro', [['', 'Todos'], ...db.projects.map(p => [p.id, p.name])], filt.project)}
-        ${sel('type', 'Tipo', [['', 'Todos'], ['fuel', 'Combustible'], ['expense', 'Viáticos'], ['hse', 'Checklist HSE'], ['intento', 'Intentos bloqueados'], ['recarga', 'Recargas de saldo'], ['cierre', 'Cierres de guardia'], ['alert', 'Solo con alertas']], filt.type)}
+        ${sel('type', 'Tipo', [['', 'Todos'], ['fuel', 'Combustible'], ['expense', 'Viáticos'], ['hse', 'Checklist HSE'], ['intento', 'Intentos bloqueados'], ['recarga', 'Recargas de saldo'], ['entrega', 'Entregas de unidad'], ['cierre', 'Cierres de guardia'], ['alert', 'Solo con alertas']], filt.type)}
         <div class="btns"><button class="btn btn-outline btn-sm" id="xls">${ic('download', 16)} Excel</button><button class="btn btn-outline btn-sm" id="pdf">${ic('download', 16)} PDF</button></div>
       </div>
       <div class="card tbl-wrap">
@@ -179,6 +179,12 @@
       photos = `<div><div class="h3">Firma digital</div><img class="sig-img" src="${T.photoSrc(r.signature)}" alt="Firma"></div>`;
     }
     if (r.type === 'intento') { if (r.liters != null) kv.push(['Litros intentados', T.fmtNum(r.liters, 1) + ' L']); if (r.reading != null) kv.push(['Lectura ingresada', T.fmtNum(r.reading, u && u.kind === 'h' ? 1 : 0)]); }
+    if (r.type === 'entrega') {
+      const k = r.kind || (u && u.kind);
+      kv.push([k === 'h' ? 'Horómetro' : 'Odómetro', k === 'h' ? `${T.fmtNum(r.prevReading, 1)} → ${T.fmtNum(r.reading, 1)} h` : `${T.fmtNum(r.prevReading, 0)} → ${T.fmtNum(r.reading, 0)} km`], ['Estado', r.estado === 'novedad' ? 'Con novedad' : 'Sin novedad']);
+      if (r.obs) kv.push(['Novedad', r.obs]);
+      photos = `<div><div class="h3">Evidencia de entrega</div><div class="photos"><figure data-img="tab"><img src="${T.photoSrc(r.photo)}" alt=""><figcaption>Tablero al entregar</figcaption></figure><figure data-img="sig"><img src="${T.photoSrc(r.signature)}" alt="" style="object-fit:contain;background:#fff"><figcaption>Firma de entrega</figcaption></figure></div></div>`;
+    }
     if (r.type === 'recarga') kv.push(['Bolsillo', r.pocket === 'comb' ? 'Combustible' : 'Viáticos'], ['Monto', T.fmtMoney(r.currency, r.amount)], ['Aplicado por', r.by || '—']);
     if (r.type === 'cierre') kv.push(['Reintegro en $', T.fmtUSD(r.retUsd)], ['Reintegro en Bs.', T.fmtVES(r.retVes)]);
     if (r.lat != null) kv.push(['Coordenadas GPS', `${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}${r.gpsSim ? ' (sim.)' : ''}`]);
@@ -187,7 +193,7 @@
     if (r.rejectReason) kv.push(['Motivo del rechazo', r.rejectReason]);
 
     const canReview = (r.type === 'fuel' || r.type === 'expense') && r.status === 'pendiente';
-    const canMark = r.type === 'intento' && r.status === 'pendiente';
+    const canMark = (r.type === 'intento' || r.type === 'entrega') && r.status === 'pendiente';
     const deducts = r.type === 'expense' || (r.type === 'fuel' && r.dispatch === 'externa');
     $('#drawer').innerHTML = `
       <div class="d-head"><div><div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><span class="badge ${TYPE_BADGE[r.type]}">${T.TYPE[r.type]}</span>${T.statusBadge(r)}</div>
@@ -346,10 +352,10 @@
   }
   function hoursBy(db, list) {
     const g = {};
-    list.filter(r => r.type === 'fuel' && r.status !== 'rechazado' && (r.kind || (db.units.find(u => u.id === r.unitId) || {}).kind) === 'h' && r.prevReading != null && r.reading > r.prevReading).forEach(r => {
+    list.filter(r => (r.type === 'fuel' || r.type === 'entrega') && r.status !== 'rechazado' && (r.kind || (db.units.find(u => u.id === r.unitId) || {}).kind) === 'h' && r.prevReading != null && r.reading > r.prevReading).forEach(r => {
       const k = r.projectId + '|' + r.unitId;
       const o = g[k] || (g[k] = { project: (db.projects.find(p => p.id === r.projectId) || {}).name || '—', unit: (db.units.find(u => u.id === r.unitId) || {}).name || '—', hours: 0, liters: 0 });
-      o.hours += r.reading - r.prevReading; o.liters += r.liters;
+      o.hours += r.reading - r.prevReading; o.liters += r.liters || 0;
     });
     return Object.values(g).sort((a, b) => a.project.localeCompare(b.project) || b.hours - a.hours);
   }

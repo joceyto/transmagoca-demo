@@ -4,7 +4,7 @@
   const T = TMG, $ = s => document.querySelector(s), ic = T.icon, esc = T.esc;
   const SESS = 'tmg_sess_chofer';
   const CATS = ['Comida', 'Peaje', 'Cauchera', 'Reparación menor', 'Otro'];
-  let me = null, screen = 'home', F = null, E = null, Hs = null, sig = null, lastTotal = null, busy = false;
+  let me = null, screen = 'home', F = null, E = null, Hs = null, D = null, sig = null, lastTotal = null, busy = false;
   const isMobile = () => matchMedia('(pointer:coarse)').matches;
 
   function num(s) {
@@ -71,7 +71,7 @@
     if (needsHSE(db)) { if (screen !== 'hse') { screen = 'hse'; Hs = null; } return renderHSE(v, db); }
     if (screen === 'hse' && Hs && Hs.switching) return renderHSE(v, db);
     if (screen === 'hse' || screen === 'success') screen = 'home';
-    ({ home: renderHome, fuel: renderFuel, exp: renderExp, hist: renderHist })[screen](v, db);
+    ({ home: renderHome, fuel: renderFuel, exp: renderExp, hist: renderHist, entrega: renderEntrega })[screen](v, db);
     if (screen !== shown) window.scrollTo(0, 0);
     shown = screen;
   }
@@ -122,7 +122,9 @@
         ${Hs.switching ? `<button class="back" data-hseback="home">${ic('back', 18)} Inicio</button>` : ''}
         <div><div class="m-title">${Hs.switching ? 'Cambiar de unidad' : '¿Qué vas a usar hoy?'}</div><div class="m-sub">Elige el vehículo o equipo de la empresa. Todo el turno trabajará con esa unidad.</div></div>
         <div class="actions">
-          ${db.units.map(u => `<button class="action" data-unit="${u.id}"><span class="ic">${ic('truck', 22)}</span><span style="flex:1">${esc(u.name)}<small>${esc(u.plate)} · ${u.kind === 'km' ? 'odómetro' : 'horómetro'}</small></span>${u.id === last ? '<span class="badge b-blue">Última usada</span>' : ''}</button>`).join('')}
+          ${(() => { const busy = T.unitsInUse(db, me.id); return db.units.map(u => busy[u.id]
+            ? `<div class="action is-busy"><span class="ic">${ic('lock', 22)}</span><span style="flex:1">${esc(u.name)}<small>${esc(u.plate)} · en uso por ${esc(busy[u.id])}</small></span><span class="badge b-gray">En uso</span></div>`
+            : `<button class="action" data-unit="${u.id}"><span class="ic">${ic('truck', 22)}</span><span style="flex:1">${esc(u.name)}<small>${esc(u.plate)} · ${u.kind === 'km' ? 'odómetro' : 'horómetro'}</small></span>${u.id === last ? '<span class="badge b-blue">Última usada</span>' : ''}</button>`).join(''); })()}
         </div>
         <div class="section-label">Sin unidad de la empresa</div>
         <button class="action" data-unit="none"><span class="ic">${ic('wallet', 22)}</span><span>No usaré unidad de la empresa<small>Vehículo propio o diligencia: solo registrar gastos</small></span></button>`;
@@ -192,7 +194,7 @@
     const q = T.getQueue().filter(r => r.driverId === me.id).length;
     v.innerHTML = `
       <div><div class="m-title">Hola, ${esc(me.name.split(' ')[0])}</div>
-        <div class="m-sub" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${ic('shield', 14)} Turno desde ${T.fmtTime(sh.ts)} · ${u ? esc(u.name) : 'Sin unidad (solo gastos)'} <button class="linkbtn" data-switch="1">${u ? 'Cambiar' : 'Tomar una unidad'}</button></div></div>
+        <div class="m-sub" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${ic('shield', 14)} Turno desde ${T.fmtTime(sh.ts)} · ${u ? esc(u.name) : 'Sin unidad (solo gastos)'} <button class="linkbtn" data-switch="1">${u ? 'Entregar y cambiar' : 'Tomar una unidad'}</button></div></div>
       ${q ? `<div class="queue-note">${ic('cloud', 18)} ${q} registro(s) guardado(s) en el teléfono. Se enviarán solos al volver la señal.</div>` : ''}
       <div class="section-label">Mi billetera</div>
       <div class="bal-grid">
@@ -253,7 +255,7 @@
       <button class="back" data-go="home">${ic('back', 18)} Inicio</button>
       <div><div class="m-title">Cargar combustible</div><div class="m-sub">Todos los campos y las dos fotos son obligatorios.</div></div>
       <div>
-      <div class="field"><label>Unidad</label><select class="select" id="fu">${db.units.map(x => `<option value="${x.id}" ${x.id === F.unitId ? 'selected' : ''}>${esc(x.name)} · ${esc(x.plate)}</option>`).join('')}</select></div>
+      <div class="field"><label>Unidad</label><select class="select" id="fu">${(db.shifts[me.id] && db.shifts[me.id].unitId ? db.units.filter(x => x.id === db.shifts[me.id].unitId) : db.units).map(x => `<option value="${x.id}" ${x.id === F.unitId ? 'selected' : ''}>${esc(x.name)} · ${esc(x.plate)}</option>`).join('')}</select></div>
       <div class="field"><label>Centro de costo / Proyecto / Taladro</label><select class="select" id="fp">${db.projects.map(p => `<option value="${p.id}" ${p.id === F.projectId ? 'selected' : ''}>${esc(p.name)} · ${esc(p.area)}</option>`).join('')}</select></div>
       <div class="field"><label>Tipo de despacho</label><div class="seg">
         <button data-k="dispatch" data-v="externa" class="${ext ? 'on' : ''}">Estación externa</button>
@@ -373,6 +375,11 @@
       if (slot === 'tablero') { label = (u.kind === 'km' ? 'Odómetro · ' : 'Horómetro · ') + u.name; spec = { demo: 'tablero', kind: u.kind, value: isNaN(r) ? '------' : fmtRead(u.kind, r) }; }
       else { label = F.dispatch === 'externa' ? 'Surtidor / Factura' : 'Surtidor · Tanque patio'; spec = { demo: 'surtidor', liters: isNaN(l) ? 0 : l, amount: F.dispatch === 'externa' ? (isNaN(a) ? '' : T.fmtMoney(F.currency, a)) : 'Despacho interno' }; }
       set = p => { F.photos[slot] = p; render(); };
+    } else if (screen === 'entrega') {
+      const u = db.units.find(x => x.id === D.unitId), r = num(D.reading);
+      fb = db.patio;
+      label = 'Entrega · ' + (u.kind === 'km' ? 'Odómetro · ' : 'Horómetro · ') + u.name; spec = { demo: 'tablero', kind: u.kind, value: isNaN(r) ? '------' : fmtRead(u.kind, r) };
+      set = p => { D.photo = p; render(); };
     } else {
       const a = num(E.amount);
       fb = db.projects.find(p => p.id === E.projectId);
@@ -407,6 +414,80 @@
         return `<div class="card hist-item"><div><h5>${T.TYPE[r.type]}</h5><p>${esc(d.detail)}</p><p>${T.dayKey(r.ts) === T.dayKey(Date.now()) ? 'Hoy' : T.fmtDate(r.ts)} · ${T.fmtTime(r.ts)}</p></div>
           <div class="r"><b class="num" style="color:var(--head)">${d.amount && d.amount !== '—' ? d.amount : ''}</b>${qids.has(r.id) ? `<span class="badge b-amber">${ic('cloud', 12)} En el teléfono</span>` : T.statusBadge(r)}</div></div>`;
       }).join('') : '<div class="card empty">Sin registros todavía.</div>'}`;
+  }
+
+  /* ---------- Entrega de unidad ---------- */
+  function startEntrega(then) {
+    const db = T.effectiveDb();
+    D = { unitId: db.shifts[me.id].unitId, reading: '', estado: null, obs: '', photo: null, then, lastAttempt: null };
+    screen = 'entrega'; render();
+  }
+  function entregaCheck(db) {
+    const u = db.units.find(x => x.id === D.unitId), r = num(D.reading), fraud = [];
+    if (!isNaN(r) && r < u.last) fraud.push(`${u.kind === 'km' ? 'El kilometraje' : 'El horómetro'} (${fmtRead(u.kind, r)}) no puede ser menor a la última lectura (${fmtRead(u.kind, u.last)}).`);
+    if (!isNaN(r)) { const imp = T.impossibleHours(u, r, Date.now()); if (imp) fraud.push(imp.replace('Horas imposibles: el', 'Las horas de motor no cuadran: el') + '.'); }
+    return { u, r, fraud };
+  }
+  function entregaAlert(db) {
+    const c = entregaCheck(db), box = $('#dAlert'); if (!box) return c;
+    box.innerHTML = c.fraud.length ? `<div class="alert-box">${ic('alert', 18)}<div>${c.fraud.map(esc).join('<br>')}</div></div>` : '';
+    $('#dr') && $('#dr').classList.toggle('bad', c.fraud.length > 0);
+    return c;
+  }
+  function renderEntrega(v, db) {
+    if (!D) { screen = 'home'; return renderHome(v, db); }
+    const u = db.units.find(x => x.id === D.unitId), isKm = u.kind === 'km';
+    v.innerHTML = `
+      <button class="back" data-go="home">${ic('back', 18)} Inicio</button>
+      <div><div class="m-title">Entregar unidad</div><div class="m-sub">${esc(u.name)} · ${esc(u.plate)}</div></div>
+      <div class="queue-note">${ic('truck', 18)} ${D.then === 'cierre' ? 'Para cerrar la guardia, primero registra cómo entregas la unidad.' : 'Para cambiar de unidad, primero registra cómo entregas esta.'}</div>
+      <div>
+      <div class="field"><label>${isKm ? 'Kilometraje final (odómetro)' : 'Horas de motor finales (horómetro)'}</label>
+        <input class="input" id="dr" inputmode="decimal" placeholder="Ej. ${isKm ? T.fmtNum(u.last, 0).replace(/\./g, '') : u.last}" value="${esc(D.reading)}">
+        <span class="hint">Última lectura registrada: ${fmtRead(u.kind, u.last)}</span></div>
+      <div id="dAlert"></div>
+      <div class="field"><label>Estado de la unidad</label>
+        <div class="chk"><button class="ok ${D.estado === 'ok' ? 'on' : ''}" data-est="ok"><span class="i">${ic('check', 15)}</span>Sin novedad</button><button class="bad ${D.estado === 'novedad' ? 'on' : ''}" data-est="novedad"><span class="i">${ic('alert', 14)}</span>Con novedad</button></div>
+        ${D.estado === 'novedad' ? `<textarea class="input" id="dobs" style="margin-top:10px" placeholder="Describe la novedad (golpe, caucho bajo, luz quemada…)">${esc(D.obs)}</textarea>` : ''}</div>
+      </div>
+      ${photoBtn('tablero', 'Tomar foto del tablero', isKm ? 'Odómetro visible y legible' : 'Horómetro visible y legible', D.photo)}
+      <div class="card" style="padding:14px">
+        <h4 style="color:var(--head);margin-bottom:8px">Firma de entrega</h4>
+        <div class="sig-wrap"><canvas id="sig"></canvas><div class="ph" id="sigph">Firme aquí con el dedo</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><span class="hint">${esc(me.name)} · ${T.fmtDate(Date.now())}</span><button class="btn btn-outline btn-sm" id="sigclr">Borrar firma</button></div>
+      </div>
+      <button class="btn btn-primary btn-block" id="dgo">${ic('check', 18)} Entregar unidad${D.then === 'cierre' ? ' y cerrar guardia' : ''}</button>`;
+    sig = setupSig($('#sig'), () => $('#sigph').classList.add('hidden'));
+    $('#sigclr').onclick = () => { sig.clear(); $('#sigph').classList.remove('hidden'); };
+    $('#dgo').onclick = submitEntrega;
+    entregaAlert(db);
+  }
+  async function submitEntrega() {
+    if (busy) return;
+    const db = T.effectiveDb(), c = entregaAlert(db);
+    if (isNaN(c.r)) return T.toast('Indica la lectura final de la unidad', 'err');
+    if (c.fraud.length) {
+      if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+      const key = `E|${D.unitId}|${c.r}`;
+      if (D.lastAttempt !== key) {
+        D.lastAttempt = key; const g = await T.getGPS(db.patio);
+        try { T.submit({ type: 'intento', status: 'pendiente', driverId: me.id, unitId: D.unitId, projectId: lastOf(db, 'projectId'), ts: Date.now(), lat: g.lat, lng: g.lng, gpsSim: g.sim, liters: null, reading: c.r, reason: 'Intento bloqueado en entrega de unidad: ' + c.fraud.join(' ') }); } catch (e) { }
+        top();
+      }
+      return T.toast('Entrega bloqueada. El intento quedó registrado para el supervisor.', 'err', 4200);
+    }
+    if (!D.estado) return T.toast('Indica el estado de la unidad', 'err');
+    if (D.estado === 'novedad' && !D.obs.trim()) return T.toast('Describe la novedad', 'err');
+    if (!D.photo) return T.toast('Falta la foto del tablero', 'err');
+    if (sig.isEmpty()) return T.toast('Falta la firma de entrega', 'err');
+    busy = true;
+    const rec = { type: 'entrega', status: D.estado === 'novedad' ? 'pendiente' : 'entregada', driverId: me.id, unitId: D.unitId, projectId: lastOf(db, 'projectId'), ts: Date.now(), lat: D.photo.lat, lng: D.photo.lng, gpsSim: D.photo.sim, reading: c.r, estado: D.estado, obs: D.obs.trim(), photo: D.photo.src, signature: sig.data() };
+    try { T.submit(rec); } catch (e) { busy = false; return T.toast('Memoria de la demo llena. Restablece la demo desde el panel.', 'err'); }
+    busy = false;
+    const then = D.then; D = null;
+    T.toast('Unidad entregada.', 'ok');
+    if (then === 'cierre') { screen = 'home'; render(); return closeShift(); }
+    Hs = { step: 'unit', unitId: null, ans: {}, obs: {}, switching: true }; screen = 'hse'; window.scrollTo(0, 0); render();
   }
 
   /* ---------- Cierre de guardia ---------- */
@@ -447,13 +528,14 @@
 
   /* ---------- Eventos delegados ---------- */
   $('#view').addEventListener('click', async e => {
-    const t = e.target.closest('[data-go],[data-k],[data-photo],[data-cat],[data-gps],[data-a],[data-close],[data-logout],[data-unit],[data-switch],[data-hseback]');
+    const t = e.target.closest('[data-go],[data-k],[data-photo],[data-cat],[data-gps],[data-a],[data-close],[data-logout],[data-unit],[data-switch],[data-hseback],[data-est]');
     if (!t) return;
     if (t.dataset.go) { screen = t.dataset.go; if (screen === 'fuel') F = null; if (screen === 'exp') E = null; return render(); }
-    if (t.dataset.close) return closeShift();
+    if (t.dataset.close) { const sh = T.effectiveDb().shifts[me.id]; return sh && sh.unitId ? startEntrega('cierre') : closeShift(); }
     if (t.dataset.logout) return logout();
     if (t.dataset.unit) { Hs.unitId = t.dataset.unit; Hs.step = 'check'; Hs.ans = {}; Hs.obs = {}; window.scrollTo(0, 0); return render(); }
-    if (t.dataset.switch) { Hs = { step: 'unit', unitId: null, ans: {}, obs: {}, switching: true }; screen = 'hse'; window.scrollTo(0, 0); return render(); }
+    if (t.dataset.switch) { const sh = T.effectiveDb().shifts[me.id]; if (sh && sh.unitId) return startEntrega('switch'); Hs = { step: 'unit', unitId: null, ans: {}, obs: {}, switching: true }; screen = 'hse'; window.scrollTo(0, 0); return render(); }
+    if (t.dataset.est) { D.estado = t.dataset.est; return render(); }
     if (t.dataset.hseback) { if (t.dataset.hseback === 'home') { Hs = null; screen = 'home'; } else { Hs.step = 'unit'; } window.scrollTo(0, 0); return render(); }
     if (t.dataset.k) { const S = screen === 'fuel' ? F : E; S[t.dataset.k] = t.dataset.v; if (t.dataset.k === 'currency') S.method = METHODS[S.currency][0][0]; if (screen === 'fuel' && t.dataset.k === 'dispatch') delete F.photos.surtidor; return render(); }
     if (t.dataset.cat) { E.category = t.dataset.cat; return render(); }
@@ -484,6 +566,10 @@
       if (id === 'er') E.reason = e.target.value;
     }
     if (screen === 'hse' && Hs && e.target.dataset.o) Hs.obs[e.target.dataset.o] = e.target.value;
+    if (screen === 'entrega' && D) {
+      if (id === 'dr') { D.reading = e.target.value; entregaAlert(T.effectiveDb()); }
+      if (id === 'dobs') D.obs = e.target.value;
+    }
   });
 
   /* ---------- Tiempo real / red ---------- */

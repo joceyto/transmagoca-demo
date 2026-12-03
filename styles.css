@@ -256,3 +256,4 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 [data-theme="night"] .chk .ok .i{color:#D9D4FF}
 [data-theme="night"] .chk .ok.on{background:#2B1A8F;border-color:#4A37C9}
 [data-theme="night"] .check-item.is-ok{border-left-color:#4A37C9}
+.action.is-busy{opacity:.55;cursor:not-allowed;box-shadow:none}
