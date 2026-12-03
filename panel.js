@@ -45,7 +45,7 @@
       <div class="field"><label>Contraseña</label><input class="input" id="lp" type="password" autocomplete="current-password"></div>
       <div id="lerr" class="alert-box hidden" style="margin-bottom:12px"></div>
       <button class="btn btn-primary btn-block" id="lgo">${ic('lock', 18)} Entrar</button>
-      <p class="hint" style="margin-top:14px">Demo: <a href="#" id="fill" style="color:inherit"><b>admin / admin</b></a> (Administrador) · <a href="#" id="fill2" style="color:inherit"><b>analista / analista</b></a> (Analista)</p>
+      <p class="hint" style="margin-top:14px">Usuarios de prueba: <a href="#" id="fill" style="color:inherit"><b>admin / admin</b></a> (Administrador) · <a href="#" id="fill2" style="color:inherit"><b>analista / analista</b></a> (Analista)</p>
     </div></div>`;
     $('#fill').onclick = e => { e.preventDefault(); $('#lu').value = 'admin'; $('#lp').value = 'admin'; };
     $('#fill2').onclick = e => { e.preventDefault(); $('#lu').value = 'analista'; $('#lp').value = 'analista'; };
@@ -54,7 +54,7 @@
       const err = m => { $('#lerr').classList.remove('hidden'); $('#lerr').innerHTML = ic('alert', 18) + `<span>${m}</span>`; };
       if (!u || u.pass !== $('#lp').value) return err('Usuario o contraseña incorrectos.');
       if (u.active === false) return err('Usuario desactivado. Consulta con administración.');
-      if (u.role === 'chofer') return err('Los choferes y operadores ingresan por la app móvil.');
+      if (u.role === 'chofer') return err('Los choferes y operadores ingresan por la aplicación del teléfono.');
       const enter = () => { sessionStorage.setItem(SESS, u.id); me = T.load().users.find(x => x.id === u.id); render(); };
       if (u.tempPass) return T.askNewPass(u.id, enter);
       enter();
@@ -63,7 +63,7 @@
   }
 
   /* ---------- Layout ---------- */
-  const TITLES = { monitor: ['Monitoreo en vivo', 'Recargas, gastos y checklists de todos los choferes'], saldos: ['Saldos y liquidación', 'Cuentas por chofer, recargas y cierre de guardias'], flota: ['Flota y tanque', 'Unidades, documentos, mantenimiento y tanque del patio'], reportes: ['Reportes', 'Consolidado por centro de costo, unidad y chofer'], usuarios: ['Usuarios', 'Accesos, datos del personal y certificaciones'], config: ['Configuración', 'Centros de costo, controles, certificaciones y bitácora'] };
+  const TITLES = { monitor: ['Monitoreo en vivo', 'Recargas, gastos e inspecciones de todos los choferes'], saldos: ['Saldos y liquidación', 'Cuentas por chofer, recargas y cierre de guardias'], flota: ['Flota y tanque', 'Unidades, documentos, mantenimiento y tanque del patio'], reportes: ['Reportes', 'Consolidado por centro de costo, unidad y chofer'], usuarios: ['Usuarios', 'Accesos, datos del personal y certificaciones'], config: ['Configuración', 'Centros de costo, controles, certificaciones y bitácora'] };
   const isAdmin = () => me && me.role === 'admin';
   const adminOnly = txt => `<div class="hint lock-note">${ic('lock', 14)} ${txt || 'Solo el administrador puede hacer cambios aquí.'}</div>`;
   function render() {
@@ -80,7 +80,7 @@
         <button class="nav-btn ${tab === 'flota' ? 'on' : ''}" data-tab="flota">${ic('truck', 19)} Flota</button>
         <button class="nav-btn ${tab === 'reportes' ? 'on' : ''}" data-tab="reportes">${ic('file', 19)} Reportes</button>
         ${isAdmin() ? `<button class="nav-btn ${tab === 'usuarios' ? 'on' : ''}" data-tab="usuarios">${ic('users', 19)} Usuarios</button><button class="nav-btn ${tab === 'config' ? 'on' : ''}" data-tab="config">${ic('shield', 19)} Configuración</button>` : ''}
-        <div class="foot">Datos de demostración.${isAdmin() ? `<br><a href="#" id="reset" style="color:#FFB81C;font-weight:600">Restablecer demo</a>` : ''}</div>
+        <div class="foot">Datos de demostración.${isAdmin() ? `<br><a href="#" id="reset" style="color:#FFB81C;font-weight:600">Restablecer datos de prueba</a>` : ''}</div>
       </nav>
       <section class="p-main">
         <header class="p-head">
@@ -97,7 +97,7 @@
     T.applyTheme();
     $('#themeBtn').onclick = () => T.toggleTheme();
     $('#outBtn').onclick = () => { sessionStorage.removeItem(SESS); me = null; closeDrawer(); render(); };
-    if ($('#reset')) $('#reset').onclick = e => { e.preventDefault(); if (confirm('¿Restablecer todos los datos de la demo?')) { T.reset(); seen = new Set(T.load().records.map(r => r.id)); fresh.clear(); closeDrawer(); render(); T.toast('Demo restablecida', 'ok'); } };
+    if ($('#reset')) $('#reset').onclick = e => { e.preventDefault(); if (confirm('¿Restablecer todos los datos de prueba?')) { T.reset(); seen = new Set(T.load().records.map(r => r.id)); fresh.clear(); closeDrawer(); render(); T.toast('Datos de prueba restablecidos', 'ok'); } };
     document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
     if ((tab === 'usuarios' || tab === 'config') && !isAdmin()) tab = 'monitor';
     ({ monitor: renderMonitor, saldos: renderSaldos, flota: renderFlota, reportes: renderReportes, usuarios: renderUsuarios, config: renderConfig })[tab](db, $('#content'));
@@ -124,8 +124,8 @@
           <div class="split"><span>En ruta <b>${T.fmtNum(L(r => r.dispatch === 'externa'), 0)} L</b></span><span>Patio <b>${T.fmtNum(L(r => r.dispatch === 'interna'), 0)} L</b></span></div></div>
         <div class="card metric"><div class="lbl">${ic('wallet', 16)} Dinero en la calle</div><div class="val val-2"><span>${T.fmtUSD(street.usd)}</span><span>${T.fmtVES(street.ves)}</span></div>
           <div class="foot">Debe volver a caja hoy: <b>${T.fmtUSD(back.usd)}</b> · <b>${T.fmtVES(back.ves)}</b></div></div>
-        <div class="card metric ${nAlerts ? 'alert' : ''}"><div class="lbl">${ic('alert', 16)} Alertas pendientes</div><div class="val">${nAlerts}</div><div class="foot">Requieren revisión humana</div></div>
-        <div class="card metric ${noHse ? 'warn' : ''}"><div class="lbl">${ic('truck', 16)} Flota operativa</div><div class="val">${onRoute} <small>en ruta</small></div><div class="foot">${noHse ? `<b class="warn-txt">${noHse} guardia${noHse === 1 ? '' : 's'} abierta${noHse === 1 ? '' : 's'} sin checklist HSE hoy</b>` : 'Guardias abiertas con checklist HSE de hoy'}</div></div>
+        <div class="card metric ${nAlerts ? 'alert' : ''}"><div class="lbl">${ic('alert', 16)} Alertas pendientes</div><div class="val">${nAlerts}</div><div class="foot">Requieren revisión</div></div>
+        <div class="card metric ${noHse ? 'warn' : ''}"><div class="lbl">${ic('truck', 16)} Flota operativa</div><div class="val">${onRoute} <small>en ruta</small></div><div class="foot">${noHse ? `<b class="warn-txt">${noHse} guardia${noHse === 1 ? '' : 's'} abierta${noHse === 1 ? '' : 's'} sin inspección HSE hoy</b>` : 'Guardias abiertas con inspección HSE de hoy'}</div></div>
       </div>
       ${(() => { const n = maintNotice(db) + expNotice(db) + tankNotice(db); return n ? `<div class="nb-grid">${n}</div>` : ''; })()}
       <div class="card filters">
@@ -133,7 +133,7 @@
         ${sel('driver', 'Chofer', [['', 'Todos'], ...db.users.filter(u => u.role === 'chofer').map(u => [u.id, u.name])], filt.driver)}
         ${sel('unit', 'Vehículo', [['', 'Todos'], ...db.units.map(u => [u.id, u.name])], filt.unit)}
         ${sel('project', 'Proyecto / Taladro', [['', 'Todos'], ...db.projects.map(p => [p.id, p.name])], filt.project)}
-        ${sel('type', 'Tipo', [['', 'Todos'], ['fuel', 'Combustible'], ['expense', 'Viáticos'], ['hse', 'Checklist HSE'], ['intento', 'Intentos bloqueados'], ['recarga', 'Recargas de saldo'], ['entrega', 'Entregas de unidad'], ['cierre', 'Cierres de guardia'], ['alert', 'Solo con alertas']], filt.type)}
+        ${sel('type', 'Tipo', [['', 'Todos'], ['fuel', 'Combustible'], ['expense', 'Viáticos'], ['hse', 'Inspección HSE'], ['intento', 'Intentos bloqueados'], ['recarga', 'Recargas de saldo'], ['entrega', 'Entregas de unidad'], ['cierre', 'Cierres de guardia'], ['alert', 'Solo con alertas']], filt.type)}
         <div class="btns"><button class="btn btn-outline btn-sm" id="xls">${ic('download', 16)} Excel</button><button class="btn btn-outline btn-sm" id="pdf">${ic('download', 16)} PDF</button></div>
       </div>
       <div class="card tbl-wrap">
@@ -194,10 +194,10 @@
       photos = `<div><div class="h3">Recibo</div><div class="photos"><figure data-img="photo"><img src="${T.photoSrc(r.photo)}" alt=""><figcaption>Factura / nota de entrega</figcaption></figure></div></div>`;
     }
     if (r.type === 'hse' && r.noUnit) {
-      extra = `<div class="queue-note">${ic('wallet', 18)} Inició turno sin unidad de la empresa (vehículo propio o diligencia). No aplica checklist del vehículo; solo puede registrar gastos.</div>`;
+      extra = `<div class="queue-note">${ic('wallet', 18)} Inició turno sin unidad de la empresa (vehículo propio o diligencia). No aplica inspección del vehículo; solo puede registrar gastos.</div>`;
       photos = `<div><div class="h3">Firma digital</div><img class="sig-img" src="${T.photoSrc(r.signature)}" alt="Firma"></div>`;
     } else if (r.type === 'hse') {
-      extra = `<div class="card" style="padding:16px"><div class="h3">Checklist pre-operacional</div>${T.HSE_ITEMS.map(it => {
+      extra = `<div class="card" style="padding:16px"><div class="h3">Inspección pre-operacional</div>${T.HSE_ITEMS.map(it => {
         const okk = (r.checks || {})[it.id] === 'ok';
         return `<div style="display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px dashed var(--border)"><div><b style="font-size:14px">${it.t}</b>${!okk && r.obs && r.obs[it.id] ? `<div class="hint">${esc(r.obs[it.id])}</div>` : ''}</div><span class="badge ${okk ? 'b-green' : 'b-red'}">${okk ? 'Conforme' : 'Falla'}</span></div>`;
       }).join('')}</div>`;
@@ -302,7 +302,7 @@
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Chofer</th><th>Asignado</th><th>Gastos aprobados</th><th>Pendiente de revisión</th><th>Deuda anterior</th><th>Saldo</th><th></th></tr></thead><tbody>
       ${drivers.map(u => {
         const a = T.account(db, u.id), st = driverState(db, u), un = st.sh && db.units.find(x => x.id === st.sh.unitId);
-        const badge = (st.pend ? '<span class="badge b-amber">Cierre por liquidar</span>' : st.onT ? '<span class="badge b-green">En turno</span>' : st.sh ? '<span class="badge b-amber">Guardia abierta · sin checklist hoy</span>' : '<span class="badge b-gray">Sin guardia</span>') + (u.active === false ? ' <span class="badge b-red">Usuario inactivo</span>' : '');
+        const badge = (st.pend ? '<span class="badge b-amber">Cierre por liquidar</span>' : st.onT ? '<span class="badge b-green">En turno</span>' : st.sh ? '<span class="badge b-amber">Guardia abierta · sin inspección hoy</span>' : '<span class="badge b-gray">Sin guardia</span>') + (u.active === false ? ' <span class="badge b-red">Usuario inactivo</span>' : '');
         const zero = Math.abs(a.usd.saldo) + a.usd.deuda + Math.abs(a.ves.saldo) + a.ves.deuda < 0.01;
         const act = !isAdmin() ? '' : st.onT && !st.pend ? '<span class="hint">En turno</span>' : (zero && !st.sh) ? '<span class="hint">Al día</span>' : `<button class="btn ${st.pend ? 'btn-primary' : 'btn-outline'} btn-sm" data-liq="${u.id}">Liquidar</button>`;
         return `<tr style="cursor:default"><td><div class="cell-main">${esc(u.name)}</div><div class="cell-sub">${st.sh && !st.pend ? (un ? esc(un.name) : 'Sin unidad (solo gastos)') : ''}</div>${badge}</td>
@@ -311,7 +311,7 @@
           <td class="num cell-main"><div class="mc">${sCell('usd', a.usd.saldo)}${sCell('ves', a.ves.saldo)}</div></td><td>${act}</td></tr>`;
       }).join('')}</tbody></table></div></div>
       <div class="grid2">
-        <div class="card panel-card"><h2>Asignar fondos</h2><p class="desc">El chofer lo ve en su app al instante.</p>
+        <div class="card panel-card"><h2>Asignar fondos</h2><p class="desc">El chofer lo ve en su aplicación al instante.</p>
           ${isAdmin() ? `
           <div class="field"><label>Chofer</label><select class="select" id="rd">${drivers.map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></div>
           <div class="form-row"><div class="field"><label>Moneda</label><select class="select" id="rc"><option value="ves">Bolívares (Bs.)</option><option value="usd">Dólares ($)</option></select></div>
@@ -345,7 +345,7 @@
     if (!isAdmin()) return;
     const db = T.load(), u = db.users.find(x => x.id === driverId), b = db.balances[driverId] || { usd: 0, ves: 0 };
     const st = driverState(db, u);
-    if (st.onT && !st.pend) return T.toast('El chofer está en turno. Debe solicitar el cierre desde su app.', 'err');
+    if (st.onT && !st.pend) return T.toast('El chofer está en turno. Debe solicitar el cierre desde su aplicación.', 'err');
     const pendN = db.records.filter(r => r.driverId === driverId && r.status === 'pendiente' && (r.type === 'expense' || (r.type === 'fuel' && r.dispatch === 'externa'))).length;
     if (pendN) return showInfo('Todavía no se puede liquidar', `<b>${esc(u.name)}</b> tiene <b>${pendN}</b> gasto${pendN === 1 ? '' : 's'} pendiente${pendN === 1 ? '' : 's'} de revisión. Apruébalo${pendN === 1 ? '' : 's'} o recházalo${pendN === 1 ? '' : 's'} primero en Monitoreo: si se rechaza después de liquidar, el paz y salvo quedaría mal.`);
     const forced = st.sh && !st.pend, fu = forced && db.units.find(x => x.id === st.sh.unitId);
@@ -355,7 +355,7 @@
     const o = document.createElement('div'); o.className = 'overlay';
     o.innerHTML = `<div class="card modal" style="max-width:480px"><h3>Liquidar guardia · ${esc(u.name)}</h3>
       <p class="muted" style="margin-bottom:12px">Registra lo que se recibió o pagó de verdad. Si falta dinero, la diferencia pasa como deuda a su próxima guardia.</p>
-      ${forced ? `<div class="alert-box" style="margin-bottom:8px">${ic('alert', 18)}<span>El chofer no solicitó el cierre desde su app. Al liquidar, la oficina cierra su guardia${fu ? ` y libera la unidad ${esc(fu.name)} sin lectura final ni firma de entrega` : ''}.</span></div>` : ''}
+      ${forced ? `<div class="alert-box" style="margin-bottom:8px">${ic('alert', 18)}<span>El chofer no solicitó el cierre desde su aplicación. Al liquidar, la oficina cierra su guardia${fu ? ` y libera la unidad ${esc(fu.name)} sin lectura final ni firma de entrega` : ''}.</span></div>` : ''}
       ${row('usd', 'Dólares')}${row('ves', 'Bolívares')}
       <div style="display:flex;gap:10px;margin-top:14px"><button class="btn btn-outline" style="flex:1" id="lx">Cancelar</button><button class="btn btn-primary" style="flex:1" id="lok">Liquidar y generar paz y salvo</button></div></div>`;
     document.body.appendChild(o);
@@ -478,7 +478,7 @@
     const reqs = u => (u.req || []).length ? (u.req || []).map(c => `<span class="badge b-gray">${esc(T.certName(db, c))}</span>`).join(' ') : '<span class="muted">Ninguna</span>';
     const log = db.tankLog.slice().sort((a, b) => b.ts - a.ts).slice(0, 5);
     el.innerHTML = `
-      <div class="card panel-card tank-card"><div class="tank-top"><div><h2>${esc(db.patio.name)}</h2><p class="desc" style="margin:0">Cada despacho interno registrado en la app se descuenta solo. Capacidad ${T.fmtNum(db.tank.cap, 0)} L.</p></div>
+      <div class="card panel-card tank-card"><div class="tank-top"><div><h2>${esc(db.patio.name)}</h2><p class="desc" style="margin:0">Cada despacho interno registrado en la aplicación se descuenta solo. Capacidad ${T.fmtNum(db.tank.cap, 0)} L.</p></div>
         ${adm ? `<div class="btns"><button class="btn btn-outline btn-sm" id="tcis">${ic('plus', 16)} Llegó una cisterna</button><button class="btn btn-outline btn-sm" id="tmed">${ic('droplet', 16)} Registrar medición</button></div>` : ''}</div>
         <div class="tank-bar ${t.state}"><div style="width:${Math.max(0, Math.min(100, t.pct * 100))}%"></div></div>
         <div class="tank-stats"><div><span>Nivel según sistema</span><b>${T.fmtNum(t.level, 0)} L · ${T.fmtNum(t.pct * 100, 0)}%</b></div>
@@ -582,13 +582,13 @@
       const svc = n('#usvc'), lsvc = n('#ulsvc');
       const db2 = T.load();
       const out = o.querySelector('#uout').checked;
-      if (out && id && Object.values(db2.shifts).some(sh => sh && sh.unitId === id)) T.toast('Ojo: la unidad está asignada a un chofer. Quedará bloqueada en su próximo checklist.', '', 5000);
+      if (out && id && Object.values(db2.shifts).some(sh => sh && sh.unitId === id)) T.toast('Ojo: la unidad está asignada a un chofer. Quedará bloqueada en su próxima inspección.', '', 5000);
       const data = { name, plate, fuel: o.querySelector('#uf').value, tank, min, max, out, outNote: out ? o.querySelector('#uoutn').value.trim() : '', req: [...o.querySelectorAll('[data-req]:checked')].map(c => c.dataset.req), docs: dd.map(d => ({ name: d.name.trim(), exp: d.exp })) };
       if (svc > 0) { data.svc = svc; data.lastSvc = lsvc >= 0 ? lsvc : last; } 
       if (id) { const x = db2.units.find(y => y.id === id); Object.assign(x, data); if (!(svc > 0)) { delete x.svc; delete x.lastSvc; } }
       else db2.units.push(Object.assign({ id: 'U' + T.uid(), kind: o.querySelector('#uk').value, last, lastTs: Date.now(), lastFull: last, acc: 0 }, data));
       T.log(db2, me.name, `${id ? 'Editó' : 'Registró'} la unidad ${name} (tanque ${tank} L, rendimiento ${min}–${max}${out ? ', fuera de servicio' : ''})`);
-      T.save(db2); o.remove(); T.toast(id ? 'Unidad actualizada' : 'Unidad registrada. Ya aparece en la app de los choferes.', 'ok'); render();
+      T.save(db2); o.remove(); T.toast(id ? 'Unidad actualizada' : 'Unidad registrada. Ya aparece en la aplicación de los choferes.', 'ok'); render();
     };
   }
 
@@ -612,7 +612,7 @@
     el.querySelectorAll('[data-up]').forEach(b => b.onclick = () => {
       const db2 = T.load(), u = db2.users.find(x => x.id === b.dataset.up), p = String(Math.floor(1000 + Math.random() * 9000));
       u.pass = p; u.tempPass = true; T.log(db2, me.name, `Restableció la clave de ${u.name}`); T.save(db2); render();
-      showInfo('Clave restablecida', `La nueva clave temporal de <b>${esc(u.name)}</b> es <b class="big-code">${p}</b>Entrégasela en persona o por WhatsApp. La app le pedirá crear una clave propia al entrar.`);
+      showInfo('Clave restablecida', `La nueva clave temporal de <b>${esc(u.name)}</b> es <b class="big-code">${p}</b>Entrégasela en persona o por WhatsApp. La aplicación le pedirá crear una clave propia al entrar.`);
     });
     el.querySelectorAll('[data-ua]').forEach(b => b.onclick = () => {
       const db2 = T.load(), u = db2.users.find(x => x.id === b.dataset.ua); u.active = u.active === false;
@@ -635,7 +635,7 @@
       <div class="form-row"><div class="field"><label>Teléfono</label><input class="input" id="ft" value="${esc(u.phone || '')}" placeholder="0414-000 0000"></div><div class="field"><label>Usuario</label><input class="input" id="fu" value="${esc(u.user)}" autocapitalize="none" ${id ? 'disabled' : ''}></div></div>
       <div class="form-row"><div class="field"><label>Nivel de acceso</label><select class="select" id="fr" ${id === me.id ? 'disabled' : ''}>${Object.entries(T.ROLE).map(([k, v]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
         <div class="field"><label>Proyecto principal</label><select class="select" id="fp"><option value="">Ninguno</option>${db.projects.map(p => `<option value="${p.id}" ${u.projectId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div></div>
-      <div id="fcerts"><div class="h3" style="margin-top:6px">Certificaciones y vencimiento</div><p class="hint" style="margin-bottom:8px">Marca las que tiene y su fecha de vencimiento. La app solo le deja tomar las unidades cuyos requisitos cumple.</p>
+      <div id="fcerts"><div class="h3" style="margin-top:6px">Certificaciones y vencimiento</div><p class="hint" style="margin-bottom:8px">Marca las que tiene y su fecha de vencimiento. La aplicación solo le deja tomar las unidades cuyos requisitos cumple.</p>
         ${db.certCatalog.map(c => `<div class="cert-line"><label class="chk-line"><input type="checkbox" data-cc="${c.id}" ${u.certs && u.certs[c.id] ? 'checked' : ''}> ${esc(c.name)}</label><input class="input" type="date" data-cd="${c.id}" value="${(u.certs && u.certs[c.id]) || ''}"></div>`).join('')}</div>
       ${id ? '' : '<p class="hint" style="margin:10px 0">Al guardar se genera una clave temporal de 4 dígitos.</p>'}
       <div style="display:flex;gap:10px;margin-top:10px"><button class="btn btn-outline" style="flex:1" id="fx">Cancelar</button><button class="btn btn-primary" style="flex:1" id="fok">Guardar</button></div></div>`;
@@ -659,7 +659,7 @@
       else { pass = String(Math.floor(1000 + Math.random() * 9000)); const nid = (role === 'chofer' ? 'd' : 's') + T.uid(); db2.users.push(Object.assign({ id: nid, user, pass, tempPass: true, active: true }, data)); if (role === 'chofer') db2.balances[nid] = { usd: 0, ves: 0, debtUsd: 0, debtVes: 0, since: 0 }; }
       T.log(db2, me.name, `${id ? 'Editó' : 'Creó'} al usuario ${name} (${T.ROLE[role]})`);
       T.save(db2); o.remove(); render();
-      if (pass) showInfo('Usuario creado', `<b>${esc(name)}</b> ya puede entrar ${role === 'chofer' ? 'a la app del teléfono' : 'al panel web'} con el usuario <b>${esc(user)}</b> y la clave temporal <b class="big-code">${pass}</b>Al entrar se le pedirá crear una clave propia.`);
+      if (pass) showInfo('Usuario creado', `<b>${esc(name)}</b> ya puede entrar ${role === 'chofer' ? 'a la aplicación del teléfono' : 'al panel de la oficina'} con el usuario <b>${esc(user)}</b> y la clave temporal <b class="big-code">${pass}</b>Al entrar se le pedirá crear una clave propia.`);
       else T.toast('Usuario actualizado', 'ok');
     };
   }
@@ -668,7 +668,7 @@
   function renderConfig(db, el) {
     const audit = (db.audit || []).slice().sort((a, b) => b.ts - a.ts).slice(0, 40);
     el.innerHTML = `
-      <div class="card"><div class="panel-card" style="padding-bottom:0;display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap"><div><h2>Centros de costo / proyectos / taladros</h2><p class="desc" style="margin-bottom:6px">Son las opciones que el chofer elige al cargar combustible o registrar un gasto. Los inactivos dejan de aparecer en la app, pero conservan su historial.</p></div><button class="btn btn-primary btn-sm" id="pnew">${ic('plus', 16)} Nuevo centro de costo</button></div>
+      <div class="card"><div class="panel-card" style="padding-bottom:0;display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap"><div><h2>Centros de costo / proyectos / taladros</h2><p class="desc" style="margin-bottom:6px">Son las opciones que el chofer elige al cargar combustible o registrar un gasto. Los inactivos dejan de aparecer en la aplicación, pero conservan su historial.</p></div><button class="btn btn-primary btn-sm" id="pnew">${ic('plus', 16)} Nuevo centro de costo</button></div>
       <div class="tbl-wrap no-max"><table class="tbl"><thead><tr><th>Nombre</th><th>Zona</th><th>Registros</th><th>Estado</th><th></th></tr></thead><tbody>
       ${db.projects.map(p => `<tr style="cursor:default" class="${p.active === false ? 'row-off' : ''}"><td class="cell-main">${esc(p.name)}</td><td>${esc(p.area || '—')}</td><td class="num">${db.records.filter(r => r.projectId === p.id).length}</td>
         <td>${p.active === false ? '<span class="badge b-gray">Inactivo</span>' : '<span class="badge b-green">Activo</span>'}</td>
@@ -741,7 +741,7 @@
       if (lat == null || lng == null) { lat = db2.patio.lat; lng = db2.patio.lng; }
       if (id) { Object.assign(db2.projects.find(x => x.id === id), { name, area, lat, lng }); T.log(db2, me.name, `Editó el centro de costo ${name}`); }
       else { db2.projects.push({ id: 'P' + T.uid(), name, area, lat, lng, active: true }); T.log(db2, me.name, `Creó el centro de costo ${name}`); }
-      T.save(db2); o.remove(); T.toast(id ? 'Centro de costo actualizado' : 'Centro de costo creado. Ya aparece en la app de los choferes.', 'ok'); render();
+      T.save(db2); o.remove(); T.toast(id ? 'Centro de costo actualizado' : 'Centro de costo creado. Ya aparece en la aplicación de los choferes.', 'ok'); render();
     };
   }
 

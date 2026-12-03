@@ -60,7 +60,7 @@
   }
   function renderClock(v) {
     v.innerHTML = `<div><div class="m-title">Corrige la hora del teléfono</div><div class="m-sub">La hora de tu teléfono está ${Math.abs(clockBad)} minutos ${clockBad > 0 ? 'adelantada' : 'atrasada'} respecto a la hora real.</div></div>
-      <div class="alert-box">${ic('alert', 18)}<div>Para evitar registros con hora falsa, la app se bloquea hasta que actives la fecha y hora automáticas en los ajustes del teléfono.</div></div>
+      <div class="alert-box">${ic('alert', 18)}<div>Para evitar registros con hora falsa, la aplicación se bloquea hasta que actives la fecha y hora automáticas en los ajustes del teléfono.</div></div>
       <button class="btn btn-primary btn-block" id="ckgo">${ic('refresh', 18)} Ya la corregí, volver a comprobar</button>`;
     $('#ckgo').onclick = checkClock;
   }
@@ -122,7 +122,7 @@
     if (needsHSE(db)) {
       if (screen === 'entrega' && D) return renderEntrega(v, db);
       if (screen !== 'hse') { screen = 'hse'; Hs = null; }
-      // Guardia de varios días: la unidad sigue asignada; cada día se firma el checklist de esa misma unidad
+      // Guardia de varios días: la unidad sigue asignada; cada día se firma la inspección de esa misma unidad
       if (!Hs && sh0 && sh0.unitId) {
         const u = db.units.find(x => x.id === sh0.unitId), bl = u ? T.unitBlocks(db, u, db.users.find(x => x.id === me.id) || me) : ['La unidad ya no existe'];
         Hs = bl.length ? { step: 'blocked', unitId: sh0.unitId, bl } : { step: 'check', unitId: sh0.unitId, ans: {}, obs: {}, keep: true };
@@ -167,7 +167,7 @@
       const err = m => { $('#lerr').classList.remove('hidden'); $('#lerr').innerHTML = ic('alert', 18) + `<span>${m}</span>`; };
       if (!u || u.pass !== $('#lp').value) return err('Usuario o contraseña incorrectos.');
       if (u.active === false) return err('Usuario desactivado. Consulta con administración.');
-      if (u.role !== 'chofer') return err('Este usuario es de oficina. Ingresa por el Panel Web.');
+      if (u.role !== 'chofer') return err('Este usuario es de oficina. Ingresa por el panel de la oficina.');
       const enter = () => { sessionStorage.setItem(SESS, u.id); me = T.load().users.find(x => x.id === u.id); screen = 'home'; doSync(); render(); };
       if (u.tempPass) return T.askNewPass(u.id, enter);
       enter();
@@ -176,7 +176,7 @@
     $('#lp').onkeydown = e => { if (e.key === 'Enter') go(); };
   }
 
-  /* ---------- Checklist HSE ---------- */
+  /* ---------- Inspección HSE ---------- */
   function renderHSE(v, db) {
     if (!Hs) Hs = { step: 'unit', unitId: null, ans: {}, obs: {} };
     const last = lastOf(db, 'unitId');
@@ -208,7 +208,7 @@
     const none = Hs.unitId === 'none', u = db.units.find(x => x.id === Hs.unitId);
     v.innerHTML = `
       ${Hs.keep ? `<button class="back" data-switch="1">${ic('back', 18)} Entregar y cambiar de unidad</button>` : `<button class="back" data-hseback="unit">${ic('back', 18)} Cambiar unidad</button>`}
-      <div><div class="m-title">${none ? 'Inicio de turno' : Hs.keep ? 'Checklist de hoy' : 'Checklist pre-operacional'}</div><div class="m-sub">${none ? 'Sin unidad de la empresa: no aplica el checklist del vehículo.' : `${esc(u.name)} · ${esc(u.plate)}`}</div></div>
+      <div><div class="m-title">${none ? 'Inicio de turno' : Hs.keep ? 'Inspección de hoy' : 'Inspección pre-operacional'}</div><div class="m-sub">${none ? 'Sin unidad de la empresa: no aplica la inspección del vehículo.' : `${esc(u.name)} · ${esc(u.plate)}`}</div></div>
       ${none ? `<div class="queue-note">${ic('wallet', 18)} En este turno solo podrás registrar gastos y viáticos. Si luego tomas una unidad, cámbiala desde el inicio.</div>`
       : `<div class="queue-note">${ic('lock', 18)} Combustible y viáticos quedan bloqueados hasta firmar.</div>
       ${T.HSE_ITEMS.map(it => `
@@ -248,7 +248,7 @@
     if (busy) return;
     const none = Hs.unitId === 'none';
     const missing = none ? [] : T.HSE_ITEMS.filter(it => !Hs.ans[it.id]);
-    if (missing.length) return T.toast('Responde todos los puntos del checklist', 'err');
+    if (missing.length) return T.toast('Responde todos los puntos de la inspección', 'err');
     if (sig.isEmpty()) return T.toast('Falta la firma del trabajador', 'err');
     const fails = none ? [] : T.HSE_ITEMS.filter(it => Hs.ans[it.id] === 'falla');
     if (fails.some(it => !(Hs.obs[it.id] || '').trim())) return T.toast('Describe cada falla marcada', 'err');
@@ -256,9 +256,9 @@
     const db = T.effectiveDb();
     const g = await T.getGPS(db.patio);
     const rec = { type: 'hse', status: 'firmado', driverId: me.id, unitId: none ? null : Hs.unitId, noUnit: none, ts: Date.now(), lat: g.lat, lng: g.lng, gpsSim: g.sim, checks: { ...Hs.ans }, obs: { ...Hs.obs }, fails: fails.map(f => f.t), signature: sig.data() };
-    try { T.submit(rec); } catch (e) { busy = false; return T.toast('Memoria de la demo llena. Restablece la demo desde el panel.', 'err'); }
+    try { T.submit(rec); } catch (e) { busy = false; return T.toast('Memoria llena. Restablece los datos de prueba desde el panel.', 'err'); }
     busy = false; Hs = null; screen = 'home';
-    T.toast(none ? 'Turno iniciado sin unidad: solo gastos.' : fails.length ? 'Turno iniciado. La oficina fue notificada de las fallas.' : 'Checklist firmado. Turno iniciado.', fails.length ? '' : 'ok');
+    T.toast(none ? 'Turno iniciado sin unidad: solo gastos.' : fails.length ? 'Turno iniciado. La oficina fue notificada de las fallas.' : 'Inspección firmada. Turno iniciado.', fails.length ? '' : 'ok');
     render();
   }
 
@@ -405,7 +405,7 @@
       photos: { tablero: F.photos.tablero.src, surtidor: F.photos.surtidor.src }
     };
     let res;
-    try { res = T.submit(rec); } catch (e) { return T.toast('Memoria de la demo llena. Restablece la demo desde el panel.', 'err'); }
+    try { res = T.submit(rec); } catch (e) { return T.toast('Memoria llena. Restablece los datos de prueba desde el panel.', 'err'); }
     F = null; showSuccess(res, 'Combustible registrado');
   }
 
@@ -450,7 +450,7 @@
     if (!E.photo) return T.toast('Falta la foto del recibo', 'err');
     const rec = { type: 'expense', status: 'pendiente', driverId: me.id, projectId: E.projectId, ts: Date.now(), lat: E.photo.lat, lng: E.photo.lng, gpsSim: E.photo.sim, category: E.category, currency: E.currency, method: E.method, amount: a, ...(E.noinv === '1' ? { noInvoice: true } : { invoice: E.invoice.trim() }), reason: E.reason.trim(), photo: E.photo.src };
     let res;
-    try { res = T.submit(rec); } catch (e) { return T.toast('Memoria de la demo llena. Restablece la demo desde el panel.', 'err'); }
+    try { res = T.submit(rec); } catch (e) { return T.toast('Memoria llena. Restablece los datos de prueba desde el panel.', 'err'); }
     E = null; showSuccess(res, 'Gasto registrado', db.balances[me.id][rec.currency] - a, rec.currency);
   }
 
@@ -575,7 +575,7 @@
     if (sig.isEmpty()) return T.toast('Falta la firma de entrega', 'err');
     busy = true;
     const rec = { type: 'entrega', status: D.estado === 'novedad' ? 'pendiente' : 'entregada', driverId: me.id, unitId: D.unitId, projectId: lastOf(db, 'projectId'), ts: Date.now(), lat: D.photo.lat, lng: D.photo.lng, gpsSim: D.photo.sim, reading: c.r, estado: D.estado, obs: D.obs.trim(), photo: D.photo.src, signature: sig.data() };
-    try { T.submit(rec); } catch (e) { busy = false; return T.toast('Memoria de la demo llena. Restablece la demo desde el panel.', 'err'); }
+    try { T.submit(rec); } catch (e) { busy = false; return T.toast('Memoria llena. Restablece los datos de prueba desde el panel.', 'err'); }
     busy = false;
     const then = D.then; D = null;
     T.toast('Unidad entregada.', 'ok');

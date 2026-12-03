@@ -253,7 +253,7 @@
     const a = [];
     const sh = db.shifts[r.driverId];
     if ((r.type === 'fuel' || r.type === 'expense') && !(sh && sh.day === dayKey(r.ts)))
-      a.push({ code: 'hse', msg: 'Operación registrada sin checklist HSE firmado en el turno' });
+      a.push({ code: 'hse', msg: 'Operación registrada sin inspección HSE firmada en el turno' });
     if (r.type === 'fuel') {
       const u = db.units.find(x => x.id === r.unitId);
       const perf = fuelPerf(u, r);
@@ -289,7 +289,7 @@
       if (tot > db.viatLimitEq) a.push({ code: 'viatday', msg: `Viáticos del día: equivalen a ${fmtUSD(tot)} entre $ y Bs., pasa el límite de ${fmtUSD(db.viatLimitEq)}` });
     }
     if (r.type === 'intento') a.push({ code: 'block', msg: r.reason });
-    if (r.type === 'hse' && r.fails && r.fails.length) a.push({ code: 'hsefail', msg: 'Checklist con fallas: ' + r.fails.join(', ') });
+    if (r.type === 'hse' && r.fails && r.fails.length) a.push({ code: 'hsefail', msg: 'Inspección con fallas: ' + r.fails.join(', ') });
     return a;
   }
 
@@ -606,7 +606,7 @@
   }
 
   /* ---------- Textos ---------- */
-  const TYPE = { fuel: 'Combustible', expense: 'Viático', hse: 'Checklist HSE', intento: 'Intento bloqueado', recarga: 'Recarga de saldo', cierre: 'Cierre de guardia', entrega: 'Entrega de unidad' };
+  const TYPE = { fuel: 'Combustible', expense: 'Viático', hse: 'Inspección HSE', intento: 'Intento bloqueado', recarga: 'Recarga de saldo', cierre: 'Cierre de guardia', entrega: 'Entrega de unidad' };
   const METHOD = { efectivo: 'Efectivo', pago_movil: 'Pago Móvil', transferencia: 'Transferencia', otro: 'Otro' };
   function describe(db, r) {
     const u = db.units.find(x => x.id === r.unitId), p = db.projects.find(x => x.id === r.projectId), d = db.users.find(x => x.id === r.driverId);
