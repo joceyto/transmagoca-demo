@@ -391,7 +391,7 @@
     const doc = new jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' });
     const W = doc.internal.pageSize.getWidth(), m = money(list);
     doc.setFillColor(24, 1, 97); doc.rect(0, 0, W, 64, 'F');
-    doc.setFillColor(255, 184, 28); doc.rect(0, 64, W, 4, 'F');
+    doc.setFillColor(228, 0, 43); doc.rect(0, 64, W, 3, 'F');
     const lg = await loadLogo();
     doc.setTextColor(255, 255, 255);
     if (lg) doc.addImage(lg, 'PNG', 36, 17, 170, 15); else { doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text('TRANSMAGOCA', 36, 32); }

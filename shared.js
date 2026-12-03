@@ -306,7 +306,7 @@
   function stamp(ctx, w, h, p) {
     const bh = Math.round(h * 0.13), fs = Math.round(bh * 0.3);
     ctx.fillStyle = 'rgba(14,4,52,.82)'; ctx.fillRect(0, h - bh, w, bh);
-    ctx.fillStyle = '#FFB81C'; ctx.fillRect(0, h - bh, Math.round(w * 0.012), bh);
+    ctx.fillStyle = '#E4002B'; ctx.fillRect(0, h - bh, Math.round(w * 0.012), bh);
     ctx.fillStyle = '#fff'; ctx.font = `700 ${fs}px Inter, Arial, sans-serif`; ctx.textBaseline = 'middle';
     ctx.fillText('TRANSMAGOCA · ' + (p.label || 'Foto'), Math.round(w * 0.03), h - bh * 0.68);
     ctx.font = `500 ${Math.round(fs * 0.9)}px Inter, Arial, sans-serif`; ctx.fillStyle = '#D6E2F0';
