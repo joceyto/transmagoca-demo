@@ -4,7 +4,7 @@
    en tiempo real mediante el evento "storage" (funciona entre pestañas y entre marcos). */
 (function () {
   'use strict';
-  const KEY = 'tmg_demo_v5', QKEY = 'tmg_queue_v2', THEME_KEY = 'tmg_theme', NET_KEY = 'tmg_net_off', GPS_KEY = 'tmg_gps_real';
+  const KEY = 'tmg_demo_v6', QKEY = 'tmg_queue_v2', THEME_KEY = 'tmg_theme', NET_KEY = 'tmg_net_off', GPS_KEY = 'tmg_gps_real';
 
   const pad = n => String(n).padStart(2, '0');
   const uid = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-5);
@@ -61,27 +61,112 @@
   };
   const icon = (n, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ''}</svg>`;
 
+  /* ---------- Fechas de vencimiento ---------- */
+  const isoDay = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const dIn = n => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + n); return isoDay(d); };
+  const fmtIso = iso => iso ? iso.split('-').reverse().join('/') : '—';
+  // Estado de un vencimiento: vencido, ≤15 días, ≤30 días u ok
+  function expStatus(iso) {
+    if (!iso) return { state: 'none', days: null };
+    const t = new Date(iso + 'T12:00:00'), now = new Date(); now.setHours(12, 0, 0, 0);
+    const days = Math.round((t - now) / 864e5);
+    return { days, state: days < 0 ? 'vencido' : days <= 15 ? 'd15' : days <= 30 ? 'd30' : 'ok' };
+  }
+  function expText(iso) {
+    const e = expStatus(iso);
+    if (e.state === 'none') return 'Sin fecha';
+    if (e.state === 'vencido') return `Vencido hace ${-e.days} día${e.days === -1 ? '' : 's'}`;
+    if (e.days === 0) return 'Vence hoy';
+    return `Vence en ${e.days} día${e.days === 1 ? '' : 's'}`;
+  }
+  const ROLE = { chofer: 'Chofer / operador', analista: 'Analista / Operaciones', admin: 'Administrador' };
+  const FUEL = { gasoil: 'Gasoil', gasolina: 'Gasolina' };
+  const certName = (db, id) => (db.certCatalog.find(c => c.id === id) || {}).name || id;
+  // Por qué un chofer no puede tomar una unidad (certificaciones o documentos)
+  function unitBlocks(db, u, driver) {
+    const out = [];
+    (u.req || []).forEach(c => {
+      const exp = driver && driver.certs ? driver.certs[c] : null;
+      if (!exp) out.push(`Requiere: ${certName(db, c)}`);
+      else if (expStatus(exp).state === 'vencido') out.push(`${certName(db, c)} vencida el ${fmtIso(exp)}`);
+    });
+    (u.docs || []).forEach(d => { if (expStatus(d.exp).state === 'vencido') out.push(`${d.name} de la unidad vencido el ${fmtIso(d.exp)}`); });
+    return out;
+  }
+  // Todos los vencimientos próximos o vencidos (personas y vehículos)
+  function expirations(db) {
+    const out = [];
+    db.users.filter(u => u.active !== false).forEach(u => Object.entries(u.certs || {}).forEach(([c, exp]) => {
+      const e = expStatus(exp); if (e.state !== 'ok' && e.state !== 'none') out.push({ who: u.name, what: certName(db, c), exp, ...e, kind: 'persona' });
+    }));
+    db.units.forEach(u => (u.docs || []).forEach(d => {
+      const e = expStatus(d.exp); if (e.state !== 'ok' && e.state !== 'none') out.push({ who: u.name, what: d.name, exp: d.exp, ...e, kind: 'unidad' });
+    }));
+    return out.sort((a, b) => a.days - b.days);
+  }
+
+  /* ---------- Tanque del patio ---------- */
+  function tankLevel(db, until) {
+    const t = db.tank, lim = until || Infinity;
+    let lv = t.baseLiters;
+    db.tankLog.filter(e => e.type === 'cisterna' && e.ts > t.baseTs && e.ts <= lim).forEach(e => lv += e.liters);
+    db.records.filter(r => r.type === 'fuel' && r.dispatch === 'interna' && r.status !== 'rechazado' && r.ts > t.baseTs && r.ts <= lim).forEach(r => lv -= r.liters);
+    return Math.round(lv * 10) / 10;
+  }
+  function tankEvent(db, e) {
+    e.id = e.id || uid();
+    if (e.type === 'medicion') {
+      e.expected = tankLevel(db, e.ts); e.diff = +(e.liters - e.expected).toFixed(1);
+      e.short = e.diff < -Math.max(50, db.tank.cap * 0.005);
+      db.tank.baseTs = e.ts; db.tank.baseLiters = e.liters;
+    }
+    db.tankLog.push(e);
+    return e;
+  }
+  function tankStatus(db) {
+    const lv = tankLevel(db), pct = lv / db.tank.cap;
+    const meds = db.tankLog.filter(e => e.type === 'medicion').sort((a, b) => b.ts - a.ts), lastMed = meds[0] || null;
+    const cis = db.tankLog.filter(e => e.type === 'cisterna').sort((a, b) => b.ts - a.ts)[0] || null;
+    const medDays = lastMed ? (Date.now() - lastMed.ts) / 864e5 : Infinity;
+    return { level: lv, pct, state: pct < 0.10 ? 'red' : pct < 0.25 ? 'amber' : 'ok', lastMed, lastCis: cis, medDue: medDays > 7, short: !!(lastMed && lastMed.short) };
+  }
+
+  /* ---------- Avisos para el chofer ---------- */
+  function notify(db, driverId, kind, msg, ts) {
+    (db.notices[driverId] = db.notices[driverId] || []).push({ id: uid(), ts: ts || Date.now(), kind, msg, seen: false });
+  }
+  const unseen = (db, driverId) => (db.notices[driverId] || []).filter(n => !n.seen);
+
   /* ---------- Datos base ---------- */
   function baseData() {
     return {
-      version: 5,
+      version: 6,
       users: [
-        { id: 'd1', user: 'jperez', pass: '1234', name: 'José Pérez', role: 'chofer' },
-        { id: 'd2', user: 'lrodriguez', pass: '1234', name: 'Luis Rodríguez', role: 'chofer' },
-        { id: 'd3', user: 'cmarcano', pass: '1234', name: 'Carlos Marcano', role: 'chofer' },
-        { id: 's1', user: 'admin', pass: 'admin', name: 'María González', role: 'supervisor' }
+        { id: 'd1', user: 'jperez', pass: '1234', name: 'José Pérez', role: 'chofer', cedula: 'V-18.456.902', phone: '0414-812 3345', projectId: 'P1', active: true, certs: { C2: dIn(410), C3: dIn(22), C6: dIn(190) } },
+        { id: 'd2', user: 'lrodriguez', pass: '1234', name: 'Luis Rodríguez', role: 'chofer', cedula: 'V-15.902.117', phone: '0424-305 7781', projectId: 'P2', active: true, certs: { C1: dIn(300), C2: dIn(300), C3: dIn(160), C5: dIn(95), C6: dIn(240) } },
+        { id: 'd3', user: 'cmarcano', pass: '1234', name: 'Carlos Marcano', role: 'chofer', cedula: 'V-20.334.561', phone: '0416-598 2210', projectId: 'P1', active: true, certs: { C2: dIn(520), C3: dIn(130), C4: dIn(11), C6: dIn(-9) } },
+        { id: 's1', user: 'admin', pass: 'admin', name: 'María González', role: 'admin', cedula: 'V-12.776.430', phone: '0414-700 1122', projectId: '', active: true, certs: {} },
+        { id: 's2', user: 'analista', pass: 'analista', name: 'Pedro Salazar', role: 'analista', cedula: 'V-17.220.845', phone: '0424-118 9034', projectId: '', active: true, certs: {} }
+      ],
+      certCatalog: [
+        { id: 'C1', name: 'Licencia de 5to grado' },
+        { id: 'C2', name: 'Licencia de 3er grado' },
+        { id: 'C3', name: 'Certificado médico ocupacional' },
+        { id: 'C4', name: 'Operador de retroexcavadora' },
+        { id: 'C5', name: 'Operador de camión vacuum' },
+        { id: 'C6', name: 'Manejo defensivo' }
       ],
       units: [
-        { id: 'U1', name: 'Camioneta Toyota Hilux', plate: 'A12BC3D', kind: 'km', tank: 80, last: 151480, min: 6, max: 10, svc: 5000, lastSvc: 147600 },
-        { id: 'U2', name: 'Chuto Mack Granite', plate: 'A45KM8P', kind: 'km', tank: 400, last: 283200, min: 1.8, max: 3, svc: 10000, lastSvc: 273900 },
-        { id: 'U3', name: 'Camión Vacuum International', plate: 'A77VC2T', kind: 'h', tank: 300, last: 8412, min: 12, max: 20, svc: 250, lastSvc: 8190 },
-        { id: 'U4', name: 'Retroexcavadora CAT 416F', plate: 'MAQ-0416', kind: 'h', tank: 160, last: 5194, min: 6, max: 10, svc: 250, lastSvc: 4950 },
-        { id: 'U5', name: 'Toyota Land Cruiser', plate: 'A98LC5R', kind: 'km', tank: 90, last: 98760, min: 5, max: 8, svc: 5000, lastSvc: 95000 }
+        { id: 'U1', name: 'Camioneta Toyota Hilux', plate: 'A12BC3D', kind: 'km', fuel: 'gasolina', tank: 80, last: 151480, min: 6, max: 10, svc: 5000, lastSvc: 147600, req: ['C2', 'C3'], docs: [{ name: 'Seguro RC', exp: dIn(140) }, { name: 'Permiso de circulación', exp: dIn(260) }] },
+        { id: 'U2', name: 'Chuto Mack Granite', plate: 'A45KM8P', kind: 'km', fuel: 'gasoil', tank: 400, last: 283200, min: 1.8, max: 3, svc: 10000, lastSvc: 273900, req: ['C1', 'C3', 'C6'], docs: [{ name: 'Seguro RC', exp: dIn(26) }, { name: 'Permiso de circulación', exp: dIn(180) }] },
+        { id: 'U3', name: 'Camión Vacuum International', plate: 'A77VC2T', kind: 'h', fuel: 'gasoil', tank: 300, last: 8412, min: 12, max: 20, svc: 250, lastSvc: 8190, req: ['C1', 'C3', 'C5'], docs: [{ name: 'Seguro RC', exp: dIn(200) }, { name: 'RACDA', exp: dIn(12) }] },
+        { id: 'U4', name: 'Retroexcavadora CAT 416F', plate: 'MAQ-0416', kind: 'h', fuel: 'gasoil', tank: 160, last: 5194, min: 6, max: 10, svc: 250, lastSvc: 4950, req: ['C3', 'C4'], docs: [{ name: 'Seguro RC', exp: dIn(310) }] },
+        { id: 'U5', name: 'Toyota Land Cruiser', plate: 'A98LC5R', kind: 'km', fuel: 'gasolina', tank: 90, last: 98760, min: 5, max: 8, svc: 5000, lastSvc: 95000, req: ['C2', 'C3'], docs: [{ name: 'Seguro RC', exp: dIn(-5) }, { name: 'Permiso de circulación', exp: dIn(90) }] }
       ],
       projects: [
         { id: 'P1', name: 'Taladro PDV-118', area: 'Anaco', lat: 9.4012, lng: -64.3851 },
         { id: 'P2', name: 'Pozo JM-245', area: 'El Tigre', lat: 8.9213, lng: -64.2987 },
-        { id: 'P3', name: 'Patio Base Anaco', area: 'Anaco', lat: 9.4300, lng: -64.4600 },
+        { id: 'P3', name: 'Base El Tigre', area: 'El Tigre', lat: 8.9050, lng: -64.2600 },
         { id: 'P4', name: 'Mantenimiento San Tomé', area: 'San Tomé', lat: 8.9621, lng: -64.1402 }
       ],
       stations: [
@@ -89,12 +174,15 @@
         { id: 'E2', name: 'EDS El Tigre Av. Intercomunal', lat: 8.8869, lng: -64.2450 },
         { id: 'E3', name: 'EDS San Tomé', lat: 8.9496, lng: -64.1503 }
       ],
-      patio: { name: 'Tanque interno · Patio Base Anaco', lat: 9.4300, lng: -64.4600 },
+      patio: { name: 'Tanque de patio · Base El Tigre', lat: 8.9050, lng: -64.2600 },
+      tank: { cap: 20000, baseTs: 0, baseLiters: 0 },
+      tankLog: [],
+      notices: {},
       gpsRadiusKm: 0.5,
       balances: {
-        d1: { usd: 370, ves: 9500 },
-        d2: { usd: 230, ves: 20000 },
-        d3: { usd: 285, ves: 1500 }
+        d1: { usd: 0, ves: 0, debtUsd: 0, debtVes: 0, since: 0 },
+        d2: { usd: 0, ves: 0, debtUsd: 0, debtVes: 0, since: 0 },
+        d3: { usd: 0, ves: 0, debtUsd: 5, debtVes: 0, since: 0 }
       },
       viatLimit: { usd: 40, ves: 6000 },
       maxKmh: 90,
@@ -133,7 +221,7 @@
   // Mantenimiento preventivo por horas (o km)
   function maintStatus(u) {
     if (!u.svc) return null;
-    const next = (u.lastSvc || 0) + u.svc, left = next - u.last, soonAt = Math.max(u.svc * 0.1, u.kind === 'h' ? 25 : 500);
+    const next = (u.lastSvc || 0) + u.svc, left = next - u.last, soonAt = u.kind === 'h' ? 25 : 500;
     return { next, left, state: left <= 0 ? 'over' : left <= soonAt ? 'soon' : 'ok' };
   }
   function computeAlerts(db, r) {
@@ -178,7 +266,7 @@
     if (r.type === 'fuel') {
       const u = db.units.find(x => x.id === r.unitId);
       r.prevReading = u.last;
-      r.kind = u.kind;
+      r.kind = u.kind; r.fuel = u.fuel;
       const diff = r.reading - u.last;
       r.perf = (diff > 0 && r.liters > 0) ? +(u.kind === 'km' ? diff / r.liters : r.liters / diff).toFixed(2) : null;
       if (r.reading > u.last) { u.last = r.reading; u.lastTs = r.ts; }
@@ -192,18 +280,50 @@
       if (db.shifts[r.driverId]) db.shifts[r.driverId].unitId = null;
     }
     if (r.type === 'recarga') {
-      if (!db.balances[r.driverId]) db.balances[r.driverId] = { usd: 0, ves: 0 };
+      if (!db.balances[r.driverId]) db.balances[r.driverId] = { usd: 0, ves: 0, debtUsd: 0, debtVes: 0, since: 0 };
       const bb = db.balances[r.driverId];
       bb[r.currency] = +(bb[r.currency] + r.amount).toFixed(2);
     }
-    if (r.type === 'cierre' && b) {
-      r.retUsd = +b.usd.toFixed(2);
-      r.retVes = +b.ves.toFixed(2);
-      b.usd = 0; b.ves = 0;
+    if (r.type === 'cierre') {
+      // El chofer solicita el cierre; la oficina liquida al recibir el dinero
+      if (b) { r.expUsd = +(b.usd + (b.debtUsd || 0)).toFixed(2); r.expVes = +(b.ves + (b.debtVes || 0)).toFixed(2); }
       delete db.shifts[r.driverId];
     }
     db.records.push(r);
     return r;
+  }
+
+  // Liquidación en oficina: lo que falte entregar pasa como deuda a la próxima guardia
+  function liquidate(db, driverId, recUsd, recVes, by) {
+    const b = db.balances[driverId] || (db.balances[driverId] = { usd: 0, ves: 0, debtUsd: 0, debtVes: 0, since: 0 });
+    const res = {};
+    [['usd', 'Usd'], ['ves', 'Ves']].forEach(([c, C]) => {
+      const E = +(b[c] + (b['debt' + C] || 0)).toFixed(2), got = c === 'usd' ? recUsd : recVes;
+      const nw = +(E >= 0 ? E - got : E + got).toFixed(2);
+      res['exp' + C] = E; res['rec' + C] = got; res['debt' + C] = Math.max(nw, 0); res['bal' + C] = Math.min(nw, 0);
+      b['debt' + C] = Math.max(nw, 0); b[c] = Math.min(nw, 0);
+    });
+    const now = Date.now();
+    let r = db.records.filter(x => x.type === 'cierre' && x.driverId === driverId && x.status === 'por_liquidar').sort((a, c) => c.ts - a.ts)[0];
+    if (!r) { r = { id: uid(), type: 'cierre', driverId, ts: now, alerts: [], byOffice: true }; db.records.push(r); }
+    db.records.filter(x => x.type === 'cierre' && x.driverId === driverId && x.status === 'por_liquidar' && x !== r).forEach(x => { x.status = 'liquidado'; x.liq = { ts: now, by, merged: true }; });
+    r.status = 'liquidado'; r.liq = Object.assign({ ts: now, by, since: b.since || 0 }, res);
+    b.since = now;
+    const owes = res.debtUsd > 0 || res.debtVes > 0;
+    notify(db, driverId, 'liquidado', owes ? `Guardia liquidada. Queda una deuda de ${[res.debtUsd > 0 ? fmtUSD(res.debtUsd) : '', res.debtVes > 0 ? fmtVES(res.debtVes) : ''].filter(Boolean).join(' y ')} para tu próxima guardia.` : 'Guardia liquidada. Quedas a paz y salvo.', now);
+    return r;
+  }
+  // Cuentas del chofer desde su última liquidación
+  function account(db, driverId) {
+    const b = db.balances[driverId] || { usd: 0, ves: 0, debtUsd: 0, debtVes: 0, since: 0 }, since = b.since || 0;
+    const a = { usd: { asig: 0, apr: 0, pend: 0, saldo: b.usd, deuda: b.debtUsd || 0 }, ves: { asig: 0, apr: 0, pend: 0, saldo: b.ves, deuda: b.debtVes || 0 } };
+    db.records.filter(r => r.driverId === driverId && r.ts > since).forEach(r => {
+      if (r.type === 'recarga') a[r.currency].asig += r.amount;
+      const spends = r.type === 'expense' || (r.type === 'fuel' && r.dispatch === 'externa');
+      if (spends && r.status === 'aprobado') a[r.currency].apr += r.amount;
+      if (spends && r.status === 'pendiente') a[r.currency].pend += r.amount;
+    });
+    return a;
   }
 
   function rejectRecord(db, r, by) {
@@ -239,7 +359,7 @@
       recs.push(Object.assign({ id: uid(), type: 'fuel', status: 'pendiente', gpsSim: true }, o, loc, {
         photos: {
           tablero: { demo: 'tablero', value: rd, kind: u.kind, label: (u.kind === 'km' ? 'Odómetro · ' : 'Horómetro · ') + u.name, ts: o.ts, ...loc },
-          surtidor: { demo: 'surtidor', liters: o.liters, amount: o.dispatch === 'externa' ? fmtMoney(o.currency, o.amount) : 'Despacho interno', label: o.dispatch === 'externa' ? 'Surtidor / Factura' : 'Surtidor · Tanque patio', ts: o.ts, ...loc }
+          surtidor: { demo: 'surtidor', fuel: u.fuel, liters: o.liters, amount: o.dispatch === 'externa' ? fmtMoney(o.currency, o.amount) : 'Despacho interno', label: o.dispatch === 'externa' ? 'Surtidor / Factura' : 'Surtidor · Tanque patio', ts: o.ts, ...loc }
         }
       }));
     };
@@ -250,6 +370,11 @@
       }));
     };
 
+    // Fondos asignados al inicio de la guardia
+    const rec = (driverId, currency, amount, method, ref, ts) => recs.push({ id: uid(), type: 'recarga', status: 'aplicado', driverId, currency, amount, method, ref, ts, by: 'María González' });
+    rec('d1', 'usd', 370, 'efectivo', 'Recibo 00231', Y + 5.5 * H); rec('d1', 'ves', 9500, 'pago_movil', '0412 · Ref. 58210934', Y + 5.5 * H);
+    rec('d2', 'usd', 230, 'efectivo', 'Recibo 00232', Y + 5.6 * H); rec('d2', 'ves', 20000, 'transferencia', 'Banesco · Ref. 7781203', Y + 5.6 * H);
+    rec('d3', 'usd', 285, 'efectivo', 'Recibo 00233', Y + 5.7 * H); rec('d3', 'ves', 1500, 'pago_movil', '0414 · Ref. 33019822', Y + 5.7 * H);
     // Ayer
     hse('d1', 'U1', Y + 6.2 * H, 'P3');
     hse('d2', 'U2', Y + 6.4 * H, 'P3');
@@ -261,6 +386,7 @@
     // Hoy
     hse('d1', 'U1', now - 5 * H, 'P1');
     hse('d2', 'U2', now - 4.8 * H, 'P3');
+    recs.push({ id: uid(), type: 'cierre', status: 'por_liquidar', driverId: 'd3', unitId: null, ts: Y + 18 * H, ...jitter(db.patio, 0.05), gpsSim: true });
     fuel({ driverId: 'd1', unitId: 'U1', projectId: 'P1', ts: now - 4.5 * H, dispatch: 'externa', stationId: 'E1', reading: 152340, liters: 52, currency: 'usd', amount: 26, method: 'efectivo', final: 'aprobado' });
     recs.push({ id: uid(), type: 'intento', status: 'pendiente', driverId: 'd2', unitId: 'U2', projectId: 'P2', ts: now - 4.15 * H, ...jitter(db.patio, 0.08), gpsSim: true, liters: 450, reading: 284110, reason: 'Intento bloqueado: 450 L supera la capacidad del tanque de Chuto Mack Granite (400 L)' });
     fuel({ driverId: 'd2', unitId: 'U2', projectId: 'P2', ts: now - 4 * H, dispatch: 'interna', reading: 284110, liters: 395, currency: 'usd', amount: 0, method: '' });
@@ -282,12 +408,20 @@
       if (fin === 'aprobado') { r.status = 'aprobado'; r.reviewedAt = r.ts + 1.2 * H; r.reviewedBy = 'María González'; }
       if (fin === 'rechazado') { rejectRecord(db, r, 'María González'); r.reviewedAt = r.ts + 2 * H; r.rejectReason = 'Sin orden de trabajo de mantenimiento'; }
     });
+    // Tanque del patio: medición, llegada de cisterna y medición con faltante
+    db.tank.baseTs = Y - 8 * 24 * H; db.tank.baseLiters = 5200;
+    db.tankLog.push({ id: uid(), type: 'medicion', ts: Y - 8 * 24 * H, liters: 5200, expected: 5200, diff: 0, short: false, by: 'María González' });
+    tankEvent(db, { type: 'cisterna', ts: Y - 5 * 24 * H, liters: 12000, guia: 'GD-004512', by: 'María González', photo: { demo: 'recibo', head: 'GUÍA DE DESPACHO', title: 'Gasoil 12.000 L', amount: 'GD-004512', label: 'Guía de despacho · Cisterna', ts: Y - 5 * 24 * H, lat: db.patio.lat, lng: db.patio.lng } });
+    tankEvent(db, { type: 'medicion', ts: Y + 8 * H, liters: 16880, by: 'María González' });
+    // Avisos para los choferes
+    notify(db, 'd3', 'rechazo', 'Te rechazaron un gasto de $ 35.00 (Reparación menor): Sin orden de trabajo de mantenimiento', Y + 16 * H);
+    notify(db, 'd1', 'aprobado', 'Te aprobaron la carga de combustible de $ 26.00', now - 3 * H);
     return db;
   }
 
   /* ---------- Almacenamiento ---------- */
   function load() {
-    try { const s = localStorage.getItem(KEY); if (s) { const d = JSON.parse(s); if (d && d.version === 5) return d; } } catch (e) { }
+    try { const s = localStorage.getItem(KEY); if (s) { const d = JSON.parse(s); if (d && d.version === 6) return d; } } catch (e) { }
     const d = seed(); save(d); return d;
   }
   function save(db) {
@@ -383,11 +517,11 @@
       x.fillStyle = '#9aa4b2'; x.font = '600 20px Inter, Arial'; x.fillText('LITROS', 200, 135); x.fillText('TOTAL', 200, 265);
       x.fillStyle = '#ffd25a'; x.font = '700 64px "Courier New", monospace'; x.textAlign = 'right';
       x.fillText(fmtNum(p.liters || 0, 2), 600, 195); x.font = '700 44px "Courier New", monospace'; x.fillText(p.amount || '', 600, 320); x.textAlign = 'left';
-      x.fillStyle = '#fff'; x.font = '800 26px Inter, Arial'; x.fillText('GASOIL', 330, 450);
+      x.fillStyle = '#fff'; x.font = '800 26px Inter, Arial'; x.textAlign = 'center'; x.fillText((p.fuel || 'gasoil').toUpperCase(), 400, 450); x.textAlign = 'left';
     } else if (p.demo === 'recibo') {
       x.fillStyle = '#6b5a45'; x.fillRect(0, 0, w, h);
       x.save(); x.translate(400, 290); x.rotate(-0.04); x.fillStyle = '#fbfaf6'; x.fillRect(-190, -260, 380, 520);
-      x.fillStyle = '#222'; x.textAlign = 'center'; x.font = '800 24px "Courier New", monospace'; x.fillText('NOTA DE ENTREGA', 0, -215);
+      x.fillStyle = '#222'; x.textAlign = 'center'; x.font = '800 24px "Courier New", monospace'; x.fillText(p.head || 'NOTA DE ENTREGA', 0, -215);
       x.font = '500 16px "Courier New", monospace'; x.fillText('RIF J-00000000-0', 0, -188);
       x.textAlign = 'left'; x.font = '600 19px "Courier New", monospace'; x.fillText((p.title || 'Gasto').toUpperCase(), -160, -130);
       x.strokeStyle = '#bbb'; x.setLineDash([6, 5]); for (let i = 0; i < 6; i++) { x.beginPath(); x.moveTo(-160, -95 + i * 38); x.lineTo(160, -95 + i * 38); x.stroke(); }
@@ -425,24 +559,30 @@
 
   /* ---------- Textos ---------- */
   const TYPE = { fuel: 'Combustible', expense: 'Viático', hse: 'Checklist HSE', intento: 'Intento bloqueado', recarga: 'Recarga de saldo', cierre: 'Cierre de guardia', entrega: 'Entrega de unidad' };
-  const METHOD = { efectivo: 'Efectivo', pago_movil: 'Pago Móvil / Transf.', otro: 'Otro' };
+  const METHOD = { efectivo: 'Efectivo', pago_movil: 'Pago Móvil', transferencia: 'Transferencia', otro: 'Otro' };
   function describe(db, r) {
     const u = db.units.find(x => x.id === r.unitId), p = db.projects.find(x => x.id === r.projectId), d = db.users.find(x => x.id === r.driverId);
     let detail = '', amount = '';
     if (r.type === 'fuel') {
       const k = r.kind || (u && u.kind);
-      detail = `${fmtNum(r.liters, 1)} L · ${r.dispatch === 'externa' ? 'Estación externa' : 'Tanque interno patio'} · ${k === 'km' ? fmtNum(r.reading, 0) + ' km' : fmtNum(r.reading, 1) + ' h'}`;
+      detail = `${fmtNum(r.liters, 1)} L ${FUEL[r.fuel || (u && u.fuel)] || ''} · ${r.dispatch === 'externa' ? 'Estación externa' : 'Tanque interno patio'} · ${k === 'km' ? fmtNum(r.reading, 0) + ' km' : fmtNum(r.reading, 1) + ' h'}`;
       amount = r.dispatch === 'externa' ? fmtMoney(r.currency, r.amount) : '—';
     } else if (r.type === 'expense') { detail = `${r.category} · ${r.reason || ''}`; amount = fmtMoney(r.currency, r.amount); }
     else if (r.type === 'hse') detail = r.noUnit ? 'Inicio de turno sin unidad de la empresa · solo gastos' : (r.fails && r.fails.length) ? `${r.fails.length} punto(s) con falla · firmado` : 'Todo conforme · firmado';
     else if (r.type === 'intento') detail = r.reason;
-    else if (r.type === 'recarga') { detail = 'Saldo para combustible y viáticos'; amount = '+ ' + fmtMoney(r.currency, r.amount); }
-    else if (r.type === 'cierre') { const p2 = (v, f) => v < 0 ? `se le reembolsa ${f(-v)}` : `entrega ${f(v)}`; detail = `En $ ${p2(r.retUsd, fmtUSD)} · en Bs. ${p2(r.retVes, fmtVES)}`; }
+    else if (r.type === 'recarga') { detail = `${METHOD[r.method] || 'Recarga'}${r.ref ? ' · ' + r.ref : ''}`; amount = '+ ' + fmtMoney(r.currency, r.amount); }
+    else if (r.type === 'cierre') {
+      if (r.status === 'liquidado' && r.liq && !r.liq.merged) {
+        const dd = [r.liq.debtUsd > 0 ? fmtUSD(r.liq.debtUsd) : '', r.liq.debtVes > 0 ? fmtVES(r.liq.debtVes) : ''].filter(Boolean);
+        detail = `Liquidado por ${r.liq.by}${r.byOffice ? ' en oficina' : ''} · ${dd.length ? 'queda deuda de ' + dd.join(' y ') : 'a paz y salvo'}`;
+      } else if (r.status === 'liquidado') detail = 'Liquidado junto con un cierre posterior';
+      else detail = 'Solicita cierre · pendiente de liquidar en oficina';
+    }
     else if (r.type === 'entrega') { const k = r.kind || (u && u.kind); detail = `Lectura final ${k === 'h' ? fmtNum(r.reading, 1) + ' h' : fmtNum(r.reading, 0) + ' km'} · ${r.estado === 'novedad' ? 'Con novedad: ' + (r.obs || '') : 'Sin novedad'}`; }
     return { driver: d ? d.name : '—', unit: u ? u.name : '—', project: p ? p.name : '—', detail, amount };
   }
   function statusBadge(r) {
-    const m = { pendiente: ['b-amber', 'Pendiente'], aprobado: ['b-green', 'Aprobado'], rechazado: ['b-red', 'Rechazado'], firmado: ['b-blue', 'Firmado'], revisado: ['b-gray', 'Revisado'], aplicado: ['b-blue', 'Aplicado'], cerrado: ['b-gray', 'Cerrado'], entregada: ['b-blue', 'Entregada'] };
+    const m = { pendiente: ['b-amber', 'Pendiente'], aprobado: ['b-green', 'Aprobado'], rechazado: ['b-red', 'Rechazado'], firmado: ['b-blue', 'Firmado'], revisado: ['b-gray', 'Revisado'], aplicado: ['b-blue', 'Aplicado'], cerrado: ['b-gray', 'Cerrado'], entregada: ['b-blue', 'Entregada'], por_liquidar: ['b-amber', 'Por liquidar'], liquidado: ['b-green', 'Liquidado'] };
     const [c, t] = m[r.status] || ['b-gray', r.status];
     return `<span class="badge ${c}">${t}</span>`;
   }
@@ -463,7 +603,7 @@
 
   window.TMG = {
     KEY, QKEY, uid, dayKey, fmtTime, fmtDate, fmtDateTime, fmtNum, fmtUSD, fmtVES, fmtMoney, clone, esc, haversine, jitter,
-    icon, HSE_ITEMS, TYPE, METHOD, impossibleHours, maintStatus, unitsInUse, load, save, reset, applyRecord, rejectRecord, computeAlerts,
+    icon, HSE_ITEMS, TYPE, METHOD, ROLE, FUEL, dIn, fmtIso, expStatus, expText, certName, unitBlocks, expirations, tankLevel, tankEvent, tankStatus, notify, unseen, liquidate, account, impossibleHours, maintStatus, unitsInUse, load, save, reset, applyRecord, rejectRecord, computeAlerts,
     getQueue, isOnline, isForcedOffline, setForcedOffline, effectiveDb, submit, sync,
     currentTheme, applyTheme, toggleTheme, useRealGPS, setRealGPS, getGPS,
     settle, demoPhoto, photoSrc, stampFile, describe, statusBadge, toast, lightbox

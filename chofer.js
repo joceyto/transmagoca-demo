@@ -22,11 +22,21 @@
   function loadMe() {
     const id = sessionStorage.getItem(SESS);
     if (!id) return null;
-    return T.load().users.find(u => u.id === id && u.role === 'chofer') || null;
+    return T.load().users.find(u => u.id === id && u.role === 'chofer' && u.active !== false) || null;
   }
   const needsHSE = db => { const sh = db.shifts[me.id]; return !(sh && sh.day === T.dayKey(Date.now())); };
   const lastOf = (db, field) => { const r = db.records.filter(x => x.driverId === me.id && x[field]).sort((a, b) => b.ts - a.ts)[0]; return r ? r[field] : null; };
   const balTotal = db => { const b = db.balances[me.id]; return b ? b.usd + b.ves / 1000 : 0; };
+
+  function markSeen() {
+    const db = T.load(), l = db.notices[me.id] || [];
+    if (!l.some(n => !n.seen)) return;
+    l.forEach(n => n.seen = true); T.save(db);
+  }
+  function pendingClose(db) {
+    const c = db.records.filter(r => r.type === 'cierre' && r.driverId === me.id && r.status === 'por_liquidar').sort((a, b) => b.ts - a.ts)[0];
+    return c ? `<div class="queue-note">${ic('clock', 18)} Tu cierre del ${T.dayKey(c.ts) === T.dayKey(Date.now()) ? 'día de hoy' : T.fmtDate(c.ts)} a las ${T.fmtTime(c.ts)} está esperando la liquidación en oficina.</div>` : '';
+  }
 
   /* ---------- Encabezado ---------- */
   function top() {
@@ -79,7 +89,7 @@
 
   /* ---------- Login ---------- */
   function renderLogin(v) {
-    const users = T.load().users.filter(u => u.role === 'chofer');
+    const users = T.load().users.filter(u => u.role === 'chofer' && u.active !== false);
     v.innerHTML = `
       <div class="login-hero">
         <button class="icon-btn hero-theme" id="themeBtn2" data-theme-icon title="Modo día / noche"></button>
@@ -106,7 +116,8 @@
       const u = T.load().users.find(x => x.user === $('#lu').value.trim().toLowerCase());
       const err = m => { $('#lerr').classList.remove('hidden'); $('#lerr').innerHTML = ic('alert', 18) + `<span>${m}</span>`; };
       if (!u || u.pass !== $('#lp').value) return err('Usuario o contraseña incorrectos.');
-      if (u.role !== 'chofer') return err('Este usuario es de supervisor. Ingresa por el Panel Web.');
+      if (u.active === false) return err('Usuario desactivado. Consulta con administración.');
+      if (u.role !== 'chofer') return err('Este usuario es de oficina. Ingresa por el Panel Web.');
       sessionStorage.setItem(SESS, u.id); me = u; screen = 'home'; doSync(); render();
     };
     $('#lgo').onclick = go;
@@ -120,11 +131,13 @@
     if (Hs.step === 'unit') {
       v.innerHTML = `
         ${Hs.switching ? `<button class="back" data-hseback="home">${ic('back', 18)} Inicio</button>` : ''}
+        ${pendingClose(db)}
         <div><div class="m-title">${Hs.switching ? 'Cambiar de unidad' : '¿Qué vas a usar hoy?'}</div><div class="m-sub">Elige el vehículo o equipo de la empresa. Todo el turno trabajará con esa unidad.</div></div>
         <div class="actions">
-          ${(() => { const busy = T.unitsInUse(db, me.id); return db.units.map(u => busy[u.id]
+          ${(() => { const busy = T.unitsInUse(db, me.id), meU = db.users.find(x => x.id === me.id) || me; return db.units.map(u => { const bl = T.unitBlocks(db, u, meU); return busy[u.id]
             ? `<div class="action is-busy"><span class="ic">${ic('lock', 22)}</span><span style="flex:1">${esc(u.name)}<small>${esc(u.plate)} · en uso por ${esc(busy[u.id])}</small></span><span class="badge b-gray">En uso</span></div>`
-            : `<button class="action" data-unit="${u.id}"><span class="ic">${ic('truck', 22)}</span><span style="flex:1">${esc(u.name)}<small>${esc(u.plate)} · ${u.kind === 'km' ? 'odómetro' : 'horómetro'}</small></span>${u.id === last ? '<span class="badge b-blue">Última usada</span>' : ''}</button>`).join(''); })()}
+            : bl.length ? `<div class="action is-busy is-blocked"><span class="ic">${ic('lock', 22)}</span><span style="flex:1">${esc(u.name)}<small>${bl.map(esc).join('<br>')}</small></span><span class="badge b-red">Bloqueada</span></div>`
+            : `<button class="action" data-unit="${u.id}"><span class="ic">${ic('truck', 22)}</span><span style="flex:1">${esc(u.name)}<small>${esc(u.plate)} · ${u.kind === 'km' ? 'odómetro' : 'horómetro'}</small></span>${u.id === last ? '<span class="badge b-blue">Última usada</span>' : ''}</button>`; }).join(''); })()}
         </div>
         <div class="section-label">Sin unidad de la empresa</div>
         <button class="action" data-unit="none"><span class="ic">${ic('wallet', 22)}</span><span>No usaré unidad de la empresa<small>Vehículo propio o diligencia: solo registrar gastos</small></span></button>`;
@@ -190,15 +203,19 @@
   /* ---------- Inicio ---------- */
   function renderHome(v, db) {
     const b = db.balances[me.id] || { usd: 0, ves: 0 };
-    const balCard = (cur, lbl) => { const v = b[cur]; return v < -0.004
-      ? `<div class="card bal neg"><div class="cur">${lbl}</div><div class="amt">${T.fmtMoney(cur, -v)}</div><div class="row"><span>La empresa te debe</span></div></div>`
-      : `<div class="card bal"><div class="cur">${lbl}</div><div class="amt">${T.fmtMoney(cur, v)}</div><div class="row"><span>Combustible y viáticos</span></div></div>`; };
+    const balCard = (cur, lbl) => { const v = b[cur], dv = cur === 'usd' ? b.debtUsd : b.debtVes;
+      const debt = dv > 0.004 ? `<div class="row debt"><span>Deuda anterior</span><b>${T.fmtMoney(cur, dv)}</b></div>` : '';
+      return v < -0.004
+      ? `<div class="card bal neg"><div class="cur">${lbl}</div><div class="amt">${T.fmtMoney(cur, -v)}</div><div class="row"><span>La empresa te debe</span></div>${debt}</div>`
+      : `<div class="card bal"><div class="cur">${lbl}</div><div class="amt">${T.fmtMoney(cur, v)}</div><div class="row"><span>Combustible y viáticos</span></div>${debt}</div>`; };
+    const nts = T.unseen(db, me.id).sort((a, c) => c.ts - a.ts);
     const sh = db.shifts[me.id], u = db.units.find(x => x.id === sh.unitId);
     const q = T.getQueue().filter(r => r.driverId === me.id).length;
     v.innerHTML = `
       <div><div class="m-title">Hola, ${esc(me.name.split(' ')[0])}</div>
         <div class="m-sub" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${ic('shield', 14)} Turno desde ${T.fmtTime(sh.ts)} · ${u ? esc(u.name) : 'Sin unidad (solo gastos)'} <button class="linkbtn" data-switch="1">${u ? 'Entregar y cambiar' : 'Tomar una unidad'}</button></div></div>
       ${q ? `<div class="queue-note">${ic('cloud', 18)} ${q} registro(s) guardado(s) en el teléfono. Se enviarán solos al volver la señal.</div>` : ''}
+      ${nts.length ? `<div class="card notices"><div class="n-head">${ic('alert', 16)} Avisos de la oficina</div>${nts.slice(0, 3).map(n => `<div class="notice n-${n.kind}"><span class="dot"></span><div><p>${esc(n.msg)}</p><small>${T.dayKey(n.ts) === T.dayKey(Date.now()) ? 'Hoy' : T.fmtDate(n.ts)} · ${T.fmtTime(n.ts)}</small></div></div>`).join('')}${nts.length > 3 ? `<div class="hint">y ${nts.length - 3} más en Mis registros</div>` : ''}<button class="btn btn-outline btn-sm" data-seen="1">Entendido</button></div>` : ''}
       <div class="section-label">Mi billetera</div>
       <div class="bal-grid">
         ${balCard('usd', 'Dólares')}
@@ -208,7 +225,7 @@
       <div class="actions">
         ${u ? `<button class="action primary" data-go="fuel"><span class="ic">${ic('fuel', 22)}</span><span>Cargar combustible</span></button>` : ''}
         <button class="action ${u ? '' : 'primary'}" data-go="exp"><span class="ic">${ic('receipt', 22)}</span><span>Registrar gasto</span></button>
-        <button class="action" data-go="hist"><span class="ic">${ic('list', 22)}</span><span>Mis registros</span></button>
+        <button class="action" data-go="hist"><span class="ic">${ic('list', 22)}</span><span style="flex:1">Mis registros</span>${nts.length ? `<span class="cnt-badge">${nts.length}</span>` : ''}</button>
         <button class="action" data-close="1"><span class="ic">${ic('lock', 22)}</span><span>Cerrar guardia</span></button>
       </div>
       <div class="gps-row"><span style="display:flex;gap:5px;align-items:center">${ic('pin', 14)} Ubicación</span>
@@ -228,6 +245,7 @@
     if (!isNaN(l) && l > u.tank) fraud.push(`${T.fmtNum(l, 1)} L supera la capacidad del tanque de ${u.name} (${u.tank} L).`);
     if (!isNaN(r)) { const imp = T.impossibleHours(u, r, Date.now(), db.maxKmh); if (imp) fraud.push(imp.replace('Horas imposibles: el', 'Las horas de motor no cuadran: el').replace('Km imposibles: el', 'El kilometraje no cuadra: el') + '.'); }
     if (!isNaN(r) && r <= u.last) fraud.push(`${u.kind === 'km' ? 'El kilometraje' : 'El horómetro'} (${fmtRead(u.kind, r)}) debe ser mayor a la última lectura (${fmtRead(u.kind, u.last)}).`);
+    if (F.dispatch === 'interna' && !isNaN(l)) { const lv = T.tankLevel(db); if (l > lv) fraud.push(`El tanque del patio solo tiene ${T.fmtNum(lv, 0)} L registrados.`); }
     if (F.dispatch === 'externa' && !isNaN(a)) {
       const bal = db.balances[me.id][F.currency];
       if (a > bal) c_warn = `El monto supera tu saldo en ${F.currency === 'usd' ? 'dólares' : 'bolívares'} (${T.fmtMoney(F.currency, bal)}). Se registra igual y la empresa te reembolsa ${T.fmtMoney(F.currency, a - Math.max(bal, 0))}.`;
@@ -258,6 +276,7 @@
       <div>
       <div class="field"><label>Unidad</label><select class="select" id="fu">${(db.shifts[me.id] && db.shifts[me.id].unitId ? db.units.filter(x => x.id === db.shifts[me.id].unitId) : db.units).map(x => `<option value="${x.id}" ${x.id === F.unitId ? 'selected' : ''}>${esc(x.name)} · ${esc(x.plate)}</option>`).join('')}</select></div>
       <div class="field"><label>Centro de costo / Proyecto / Taladro</label><select class="select" id="fp">${db.projects.map(p => `<option value="${p.id}" ${p.id === F.projectId ? 'selected' : ''}>${esc(p.name)} · ${esc(p.area)}</option>`).join('')}</select></div>
+      <div class="hint" style="margin:-6px 0 14px">${ic('droplet', 13)} Combustible de esta unidad: <b>${T.FUEL[u.fuel] || '—'}</b></div>
       <div class="field"><label>Tipo de despacho</label><div class="seg">
         <button data-k="dispatch" data-v="externa" class="${ext ? 'on' : ''}">Estación externa</button>
         <button data-k="dispatch" data-v="interna" class="${!ext ? 'on' : ''}">Tanque de patio</button></div></div>
@@ -372,7 +391,7 @@
       const u = db.units.find(x => x.id === F.unitId), r = num(F.reading), l = num(F.liters), a = num(F.amount);
       fb = fuelFallback(db);
       if (slot === 'tablero') { label = (u.kind === 'km' ? 'Odómetro · ' : 'Horómetro · ') + u.name; spec = { demo: 'tablero', kind: u.kind, value: isNaN(r) ? '------' : fmtRead(u.kind, r) }; }
-      else { label = F.dispatch === 'externa' ? 'Surtidor / Factura' : 'Surtidor · Tanque patio'; spec = { demo: 'surtidor', liters: isNaN(l) ? 0 : l, amount: F.dispatch === 'externa' ? (isNaN(a) ? '' : T.fmtMoney(F.currency, a)) : 'Despacho interno' }; }
+      else { label = F.dispatch === 'externa' ? 'Surtidor / Factura' : 'Surtidor · Tanque patio'; spec = { demo: 'surtidor', fuel: (db.units.find(x => x.id === F.unitId) || {}).fuel, liters: isNaN(l) ? 0 : l, amount: F.dispatch === 'externa' ? (isNaN(a) ? '' : T.fmtMoney(F.currency, a)) : 'Despacho interno' }; }
       set = p => { F.photos[slot] = p; render(); };
     } else if (screen === 'entrega') {
       const u = db.units.find(x => x.id === D.unitId), r = num(D.reading);
@@ -403,11 +422,13 @@
 
   /* ---------- Historial ---------- */
   function renderHist(v, db) {
+    markSeen();
     const qids = new Set(T.getQueue().map(r => r.id));
     const list = db.records.filter(r => r.driverId === me.id).sort((a, b) => b.ts - a.ts).slice(0, 40);
     v.innerHTML = `
       <button class="back" data-go="home">${ic('back', 18)} Inicio</button>
       <div><div class="m-title">Mis registros</div><div class="m-sub">Últimos movimientos y su estado.</div></div>
+      ${(db.notices[me.id] || []).length ? `<div class="card notices"><div class="n-head">${ic('alert', 16)} Avisos de la oficina</div>${(db.notices[me.id] || []).slice().sort((a, c) => c.ts - a.ts).slice(0, 6).map(n => `<div class="notice n-${n.kind}"><span class="dot"></span><div><p>${esc(n.msg)}</p><small>${T.dayKey(n.ts) === T.dayKey(Date.now()) ? 'Hoy' : T.fmtDate(n.ts)} · ${T.fmtTime(n.ts)}</small></div></div>`).join('')}</div>` : ''}
       ${list.length ? list.map(r => {
         const d = T.describe(db, r);
         return `<div class="card hist-item"><div><h5>${T.TYPE[r.type]}</h5><p>${esc(d.detail)}</p><p>${T.dayKey(r.ts) === T.dayKey(Date.now()) ? 'Hoy' : T.fmtDate(r.ts)} · ${T.fmtTime(r.ts)}</p></div>
@@ -494,21 +515,21 @@
     const db = T.effectiveDb(), b = db.balances[me.id];
     const o = document.createElement('div'); o.className = 'overlay';
     o.innerHTML = `<div class="card modal">
-      <h3>Cerrar guardia</h3><p class="muted" style="margin-bottom:14px">Cuadre de caja del turno. Lo que sobra se entrega a caja; si gastaste de más, la empresa te lo reembolsa.</p>
-      ${[['usd', 'Dólares'], ['ves', 'Bolívares']].map(([c, l]) => { const st = T.settle(c, b[c]); return `<div class="settle ${st.neg ? 'neg' : ''}"><div><span class="lbl">${l}</span><span class="who">${st.who}</span></div><b class="num">${st.amt}</b></div>`; }).join('')}
+      <h3>Cerrar guardia</h3><p class="muted" style="margin-bottom:14px">Cuadre de caja del turno. La oficina confirma el cierre al recibir el dinero y te entrega el comprobante de paz y salvo.</p>
+      ${[['usd', 'Dólares'], ['ves', 'Bolívares']].map(([c, l]) => { const st = T.settle(c, b[c] + (c === 'usd' ? b.debtUsd || 0 : b.debtVes || 0)); return `<div class="settle ${st.neg ? 'neg' : ''}"><div><span class="lbl">${l}</span><span class="who">${st.who}</span></div><b class="num">${st.amt}</b></div>`; }).join('')}
       <div style="height:16px"></div>
-      <div style="display:flex;gap:10px"><button class="btn btn-outline" style="flex:1" id="cx">Cancelar</button><button class="btn btn-primary" style="flex:1" id="cok">Confirmar cierre</button></div></div>`;
+      <div style="display:flex;gap:10px"><button class="btn btn-outline" style="flex:1" id="cx">Cancelar</button><button class="btn btn-primary" style="flex:1" id="cok">Solicitar cierre</button></div></div>`;
     document.body.appendChild(o);
     o.querySelector('#cx').onclick = () => o.remove();
     o.querySelector('#cok').onclick = async () => {
       o.remove();
       const g = await T.getGPS(db.patio);
       let res; try { res = T.submit({ type: 'cierre', status: 'cerrado', driverId: me.id, unitId: db.shifts[me.id].unitId, ts: Date.now(), lat: g.lat, lng: g.lng, gpsSim: g.sim }); } catch (e) { return; }
-      showSuccess(res, 'Guardia cerrada');
+      showSuccess(res, 'Cierre solicitado', null, null, 'Pasa por la oficina a entregar tu saldo. Cuando lo reciban, liquidan tu guardia.');
     };
   }
 
-  function showSuccess(res, title, after, cur) {
+  function showSuccess(res, title, after, cur, note) {
     top();
     const q = res === 'queued';
     screen = 'success';
@@ -516,6 +537,7 @@
       <div class="big ${q ? 'warn' : ''}">${ic(q ? 'cloud' : 'check', 38)}</div>
       <div class="m-title">${title}</div>
       <p class="muted">${q ? 'Sin señal: quedó guardado en el teléfono con fecha, hora y GPS. Se enviará solo al recuperar la conexión.' : 'Enviado. El supervisor ya lo ve en el panel.'}</p>
+      ${note ? `<p>${esc(note)}</p>` : ''}
       ${after != null ? (after < -0.004 ? `<p>La empresa te debe: <b>${T.fmtMoney(cur, -after)}</b></p>` : `<p>Saldo restante: <b>${T.fmtMoney(cur, after)}</b></p>`) : ''}
       <button class="btn btn-primary btn-block" id="okgo">Volver al inicio</button></div>`;
     $('#okgo').onclick = () => { screen = 'home'; render(); };
@@ -524,9 +546,10 @@
 
   /* ---------- Eventos delegados ---------- */
   $('#view').addEventListener('click', async e => {
-    const t = e.target.closest('[data-go],[data-k],[data-photo],[data-cat],[data-gps],[data-a],[data-close],[data-logout],[data-unit],[data-switch],[data-hseback],[data-est]');
+    const t = e.target.closest('[data-seen],[data-go],[data-k],[data-photo],[data-cat],[data-gps],[data-a],[data-close],[data-logout],[data-unit],[data-switch],[data-hseback],[data-est]');
     if (!t) return;
     if (t.dataset.go) { screen = t.dataset.go; if (screen === 'fuel') F = null; if (screen === 'exp') E = null; return render(); }
+    if (t.dataset.seen) { markSeen(); return render(); }
     if (t.dataset.close) { const sh = T.effectiveDb().shifts[me.id]; return sh && sh.unitId ? startEntrega('cierre') : closeShift(); }
     if (t.dataset.logout) return logout();
     if (t.dataset.unit) { Hs.unitId = t.dataset.unit; Hs.step = 'check'; Hs.ans = {}; Hs.obs = {}; window.scrollTo(0, 0); return render(); }

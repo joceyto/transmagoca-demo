@@ -266,3 +266,59 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 .settle b{font-size:19px;font-weight:800;color:var(--head)}
 .settle.neg{border-color:var(--brand-red)}
 .settle.neg .who,.settle.neg b{color:var(--brand-red)}
+.bal .row.debt span,.bal .row.debt b{color:var(--brand-red);font-weight:600}
+.action.is-blocked small{color:var(--brand-red);font-weight:600}
+.cnt-badge{background:var(--brand-red);color:#fff;font-size:12px;font-weight:800;min-width:24px;height:24px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;padding:0 7px}
+.notices{padding:14px 16px;display:flex;flex-direction:column;gap:10px;border-color:var(--navy2)}
+.notices .n-head{display:flex;gap:7px;align-items:center;font-weight:700;font-size:13.5px;color:var(--head)}
+.notice{display:flex;gap:10px;align-items:flex-start}
+.notice .dot{width:9px;height:9px;border-radius:50%;margin-top:6px;flex:none;background:var(--navy2)}
+.notice.n-rechazo .dot{background:var(--brand-red)}
+.notice.n-aprobado .dot,.notice.n-liquidado .dot{background:#10B981}
+.notice.n-recarga .dot{background:#FFB81C}
+.notice p{font-size:13.5px;color:var(--text);line-height:1.35}
+.notice small{font-size:11.5px;color:var(--muted)}
+.notices .btn{align-self:flex-start}
+/* v6: KPIs, liquidación, flota, usuarios */
+.metric .split{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--muted);margin-top:6px;padding-top:6px;border-top:1px dashed var(--border)}
+.metric .split b{color:var(--text);font-weight:700;font-variant-numeric:tabular-nums}
+.metric .val small{font-size:14px;font-weight:600;color:var(--muted)}
+.metric .val-2{display:flex;flex-direction:column;gap:2px;font-size:22px!important;line-height:1.2}
+.metric.warn{border-color:rgba(245,158,11,.55)}
+.warn-txt{color:var(--amber-tx)}
+.notice-bar{padding:14px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.nb-title{display:flex;gap:8px;align-items:center;font-weight:700;color:var(--head)}
+.b-orange{background:rgba(249,115,22,.15);color:#EA580C}
+.lock-note{display:flex;gap:7px;align-items:center;padding:10px 12px;border-radius:10px;background:var(--soft);margin-top:6px}
+.mc{display:flex;flex-direction:column;gap:3px;white-space:nowrap}
+.mc small{display:block;font-size:11px;font-weight:600}
+.neg-txt{color:var(--brand-red)!important;font-weight:700}
+.ok-txt{color:var(--green);font-weight:700;display:inline-flex;gap:4px;align-items:center}
+.mov{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px dashed var(--border);cursor:pointer}
+.mov:hover{background:var(--soft)}
+.liq-row{padding:12px 0;border-bottom:1px dashed var(--border)}
+.liq-h{display:flex;justify-content:space-between;gap:10px;font-size:14px}
+.badges{display:flex;flex-wrap:wrap;gap:5px}
+.modal-wide{max-width:680px;max-height:90vh;overflow:auto}
+.chk-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;margin-bottom:6px}
+.chk-line{display:flex;gap:8px;align-items:center;font-size:14px;cursor:pointer}
+.chk-line input{width:18px;height:18px;accent-color:var(--navy2)}
+.cert-line{display:grid;grid-template-columns:1fr 170px;gap:10px;align-items:center;padding:4px 0}
+.cert-line .input{padding:8px 10px}
+.doc-row{grid-template-columns:1fr 170px auto!important;align-items:start}
+.doc-row .field{margin-bottom:8px}
+.row-off td{opacity:.55}
+.row-btns{display:flex;gap:6px;flex-wrap:wrap}
+.big-code{display:block;font-size:30px;letter-spacing:.15em;color:var(--head);margin:10px 0}
+.tank-top{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;flex-wrap:wrap;margin-bottom:14px}
+.tank-top .btns{display:flex;gap:8px;flex-wrap:wrap}
+.tank-bar{height:16px;border-radius:999px;background:var(--soft);overflow:hidden;border:1px solid var(--border)}
+.tank-bar>div{height:100%;background:var(--navy2);border-radius:999px}
+.tank-bar.amber>div{background:#F59E0B}.tank-bar.red>div{background:var(--brand-red)}
+.tank-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:14px 0 6px}
+.tank-stats span{display:block;font-size:12px;color:var(--muted);font-weight:600}
+.tank-stats b{font-size:15px;color:var(--head)}
+.tank-log{margin-top:6px}
+@media(max-width:900px){.tank-stats{grid-template-columns:1fr 1fr}.chk-grid{grid-template-columns:1fr}}
+.tbl-wrap.no-max{max-height:none}
+.row-btns{flex-wrap:nowrap}.row-btns .btn{white-space:nowrap}

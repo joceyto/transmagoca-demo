@@ -21,8 +21,11 @@
   const PERIOD = { hoy: 'Hoy', ayer: 'Ayer', '7': 'Últimos 7 días', '30': 'Últimos 30 días', todo: 'Todo el historial' };
   function filtered(db) {
     return db.records.filter(r => inPeriod(r.ts, filt.date) && (!filt.driver || r.driverId === filt.driver) && (!filt.unit || r.unitId === filt.unit) &&
-      (!filt.project || r.projectId === filt.project) && (!filt.type || (filt.type === 'alert' ? (r.alerts && r.alerts.length) : r.type === filt.type))).sort((a, b) => b.ts - a.ts);
+      (!filt.project || r.projectId === filt.project) && (!filt.type || (filt.type === 'alert' ? (r.alerts && r.alerts.length) : r.type === filt.type))).sort((a, b) => prio(a) - prio(b) || b.ts - a.ts);
   }
+  // Orden de la bandeja: pendientes con alerta, luego pendientes, luego lo ya revisado
+  const isPend = r => r.status === 'pendiente' || r.status === 'por_liquidar';
+  const prio = r => isPend(r) && r.alerts && r.alerts.length ? 0 : isPend(r) ? 1 : 2;
   function money(list) {
     let usd = 0, ves = 0, liters = 0;
     list.forEach(r => {
@@ -41,21 +44,25 @@
       <div class="field"><label>Contraseña</label><input class="input" id="lp" type="password" autocomplete="current-password"></div>
       <div id="lerr" class="alert-box hidden" style="margin-bottom:12px"></div>
       <button class="btn btn-primary btn-block" id="lgo">${ic('lock', 18)} Entrar</button>
-      <p class="hint" style="margin-top:14px">Demo: usuario <b>admin</b> · contraseña <b>admin</b>. <a href="#" id="fill" style="color:inherit">Completar</a></p>
+      <p class="hint" style="margin-top:14px">Demo: <a href="#" id="fill" style="color:inherit"><b>admin / admin</b></a> (Administrador) · <a href="#" id="fill2" style="color:inherit"><b>analista / analista</b></a> (Analista)</p>
     </div></div>`;
     $('#fill').onclick = e => { e.preventDefault(); $('#lu').value = 'admin'; $('#lp').value = 'admin'; };
+    $('#fill2').onclick = e => { e.preventDefault(); $('#lu').value = 'analista'; $('#lp').value = 'analista'; };
     const go = () => {
       const u = T.load().users.find(x => x.user === $('#lu').value.trim().toLowerCase());
       const err = m => { $('#lerr').classList.remove('hidden'); $('#lerr').innerHTML = ic('alert', 18) + `<span>${m}</span>`; };
       if (!u || u.pass !== $('#lp').value) return err('Usuario o contraseña incorrectos.');
-      if (u.role !== 'supervisor') return err('Los choferes y operadores ingresan por la app móvil.');
+      if (u.active === false) return err('Usuario desactivado. Consulta con administración.');
+      if (u.role === 'chofer') return err('Los choferes y operadores ingresan por la app móvil.');
       sessionStorage.setItem(SESS, u.id); me = u; render();
     };
     $('#lgo').onclick = go; $('#lp').onkeydown = e => { if (e.key === 'Enter') go(); };
   }
 
   /* ---------- Layout ---------- */
-  const TITLES = { monitor: ['Monitoreo en vivo', 'Recargas, gastos y checklists de todos los choferes'], saldos: ['Saldos y viáticos', 'Billeteras bimoneda por chofer'], flota: ['Flota', 'Unidades, capacidad de tanque y rendimiento esperado'], reportes: ['Reportes', 'Consolidado por centro de costo, unidad y chofer'] };
+  const TITLES = { monitor: ['Monitoreo en vivo', 'Recargas, gastos y checklists de todos los choferes'], saldos: ['Saldos y liquidación', 'Cuentas por chofer, recargas y cierre de guardias'], flota: ['Flota y tanque', 'Unidades, documentos, mantenimiento y tanque del patio'], reportes: ['Reportes', 'Consolidado por centro de costo, unidad y chofer'], usuarios: ['Usuarios', 'Accesos, datos del personal y certificaciones'] };
+  const isAdmin = () => me && me.role === 'admin';
+  const adminOnly = txt => `<div class="hint lock-note">${ic('lock', 14)} ${txt || 'Solo el administrador puede hacer cambios aquí.'}</div>`;
   function render() {
     if (!me) return renderLogin();
     const db = T.load();
@@ -66,10 +73,11 @@
       <nav class="p-side">
         <div class="logo-wrap"><img class="logo" src="logo-blanco.svg" alt="TRANSMAGOCA"><div class="side-sub">Panel de supervisión</div></div>
         <button class="nav-btn ${tab === 'monitor' ? 'on' : ''}" data-tab="monitor">${ic('activity', 19)} Monitoreo${nAlerts ? `<span class="cnt">${nAlerts}</span>` : ''}</button>
-        <button class="nav-btn ${tab === 'saldos' ? 'on' : ''}" data-tab="saldos">${ic('wallet', 19)} Saldos y viáticos</button>
+        <button class="nav-btn ${tab === 'saldos' ? 'on' : ''}" data-tab="saldos">${ic('wallet', 19)} Saldos y liquidación</button>
         <button class="nav-btn ${tab === 'flota' ? 'on' : ''}" data-tab="flota">${ic('truck', 19)} Flota</button>
         <button class="nav-btn ${tab === 'reportes' ? 'on' : ''}" data-tab="reportes">${ic('file', 19)} Reportes</button>
-        <div class="foot">Datos de demostración.<br><a href="#" id="reset" style="color:#FFB81C;font-weight:600">Restablecer demo</a></div>
+        ${isAdmin() ? `<button class="nav-btn ${tab === 'usuarios' ? 'on' : ''}" data-tab="usuarios">${ic('users', 19)} Usuarios</button>` : ''}
+        <div class="foot">Datos de demostración.${isAdmin() ? `<br><a href="#" id="reset" style="color:#FFB81C;font-weight:600">Restablecer demo</a>` : ''}</div>
       </nav>
       <section class="p-main">
         <header class="p-head">
@@ -77,7 +85,7 @@
           <div class="right">
             <span class="live"><span class="dot"></span>En vivo</span>
             <button class="icon-btn" id="themeBtn" data-theme-icon title="Modo día / noche"></button>
-            <div style="text-align:right;line-height:1.2"><b style="font-size:13.5px;color:var(--head)">${esc(me.name)}</b><div class="hint">Supervisora</div></div>
+            <div style="text-align:right;line-height:1.2"><b style="font-size:13.5px;color:var(--head)">${esc(me.name)}</b><div class="hint">${T.ROLE[me.role] || ''}</div></div>
             <button class="icon-btn" id="outBtn" title="Salir">${ic('logout', 18)}</button>
           </div>
         </header>
@@ -86,9 +94,10 @@
     T.applyTheme();
     $('#themeBtn').onclick = () => T.toggleTheme();
     $('#outBtn').onclick = () => { sessionStorage.removeItem(SESS); me = null; closeDrawer(); render(); };
-    $('#reset').onclick = e => { e.preventDefault(); if (confirm('¿Restablecer todos los datos de la demo?')) { T.reset(); seen = new Set(T.load().records.map(r => r.id)); fresh.clear(); closeDrawer(); render(); T.toast('Demo restablecida', 'ok'); } };
+    if ($('#reset')) $('#reset').onclick = e => { e.preventDefault(); if (confirm('¿Restablecer todos los datos de la demo?')) { T.reset(); seen = new Set(T.load().records.map(r => r.id)); fresh.clear(); closeDrawer(); render(); T.toast('Demo restablecida', 'ok'); } };
     document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
-    ({ monitor: renderMonitor, saldos: renderSaldos, flota: renderFlota, reportes: renderReportes })[tab](db, $('#content'));
+    if (tab === 'usuarios' && !isAdmin()) tab = 'monitor';
+    ({ monitor: renderMonitor, saldos: renderSaldos, flota: renderFlota, reportes: renderReportes, usuarios: renderUsuarios })[tab](db, $('#content'));
   }
 
   /* ---------- Monitoreo ---------- */
@@ -96,15 +105,26 @@
     const today = db.records.filter(r => isToday(r.ts)), m = money(today);
     const nAlerts = db.records.filter(activeAlert).length;
     const list = filtered(db);
+    const fuelT = today.filter(r => r.type === 'fuel' && r.status !== 'rechazado'), L = (f) => fuelT.filter(f).reduce((a, r) => a + r.liters, 0);
+    const fu = r => r.fuel || (db.units.find(u => u.id === r.unitId) || {}).fuel;
+    const drivers = db.users.filter(u => u.role === 'chofer' && u.active !== false);
+    const street = { usd: 0, ves: 0 }, back = { usd: 0, ves: 0 };
+    drivers.forEach(u => { const b = db.balances[u.id]; if (!b) return; const sh = db.shifts[u.id], onT = sh && sh.day === T.dayKey(Date.now()), pend = db.records.some(r => r.type === 'cierre' && r.driverId === u.id && r.status === 'por_liquidar');
+      [['usd', 'debtUsd'], ['ves', 'debtVes']].forEach(([c, d]) => { const v = Math.max(b[c], 0) + (b[d] || 0); street[c] += v; if (onT || pend) back[c] += v; }); });
+    const onRoute = Object.keys(T.unitsInUse(db, null)).length;
+    const noHse = drivers.filter(u => { const sh = db.shifts[u.id]; return !(sh && sh.day === T.dayKey(Date.now())); }).length;
     const sel = (id, label, opts, val) => `<div class="field"><label>${label}</label><select class="select" data-f="${id}">${opts.map(([v, t]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>`;
     el.innerHTML = `
       <div class="metrics">
-        <div class="card metric"><div class="lbl">${ic('droplet', 16)} Litros consumidos hoy</div><div class="val">${T.fmtNum(m.liters, 0)} L</div><div class="foot">${today.filter(r => r.type === 'fuel').length} recargas registradas</div></div>
-        <div class="card metric"><div class="lbl">${ic('dollar', 16)} Gasto total hoy en $</div><div class="val">${T.fmtUSD(m.usd)}</div><div class="foot">Combustible externo + viáticos</div></div>
-        <div class="card metric"><div class="lbl">${ic('wallet', 16)} Gasto total hoy en Bs.</div><div class="val">${T.fmtVES(m.ves)}</div><div class="foot">Combustible externo + viáticos</div></div>
-        <div class="card metric ${nAlerts ? 'alert' : ''}"><div class="lbl">${ic('alert', 16)} Alertas activas</div><div class="val">${nAlerts}</div><div class="foot">Registros sospechosos por revisar</div></div>
+        <div class="card metric"><div class="lbl">${ic('droplet', 16)} Litros del día</div><div class="val">${T.fmtNum(m.liters, 0)} L</div>
+          <div class="split"><span>Gasoil <b>${T.fmtNum(L(r => fu(r) === 'gasoil'), 0)} L</b></span><span>Gasolina <b>${T.fmtNum(L(r => fu(r) === 'gasolina'), 0)} L</b></span></div>
+          <div class="split"><span>En ruta <b>${T.fmtNum(L(r => r.dispatch === 'externa'), 0)} L</b></span><span>Patio <b>${T.fmtNum(L(r => r.dispatch === 'interna'), 0)} L</b></span></div></div>
+        <div class="card metric"><div class="lbl">${ic('wallet', 16)} Dinero en la calle</div><div class="val val-2"><span>${T.fmtUSD(street.usd)}</span><span>${T.fmtVES(street.ves)}</span></div>
+          <div class="foot">Debe volver a caja hoy: <b>${T.fmtUSD(back.usd)}</b> · <b>${T.fmtVES(back.ves)}</b></div></div>
+        <div class="card metric ${nAlerts ? 'alert' : ''}"><div class="lbl">${ic('alert', 16)} Alertas pendientes</div><div class="val">${nAlerts}</div><div class="foot">Requieren revisión humana</div></div>
+        <div class="card metric ${noHse ? 'warn' : ''}"><div class="lbl">${ic('truck', 16)} Flota operativa</div><div class="val">${onRoute} <small>en ruta</small></div><div class="foot">${noHse ? `<b class="warn-txt">${noHse} chofer${noHse === 1 ? '' : 'es'} sin checklist HSE hoy</b>` : 'Todos con checklist HSE firmado'}</div></div>
       </div>
-      ${maintNotice(db)}
+      ${maintNotice(db)}${expNotice(db)}${tankNotice(db)}
       <div class="card filters">
         ${sel('date', 'Fecha', Object.entries(PERIOD), filt.date)}
         ${sel('driver', 'Chofer', [['', 'Todos'], ...db.users.filter(u => u.role === 'chofer').map(u => [u.id, u.name])], filt.driver)}
@@ -185,8 +205,11 @@
       if (r.obs) kv.push(['Novedad', r.obs]);
       photos = `<div><div class="h3">Evidencia de entrega</div><div class="photos"><figure data-img="tab"><img src="${T.photoSrc(r.photo)}" alt=""><figcaption>Tablero al entregar</figcaption></figure><figure data-img="sig"><img src="${T.photoSrc(r.signature)}" alt="" style="object-fit:contain;background:#fff"><figcaption>Firma de entrega</figcaption></figure></div></div>`;
     }
-    if (r.type === 'recarga') kv.push(['Destino', 'Combustible y viáticos'], ['Monto', T.fmtMoney(r.currency, r.amount)], ['Aplicado por', r.by || '—']);
-    if (r.type === 'cierre') { const a1 = T.settle('usd', r.retUsd), a2 = T.settle('ves', r.retVes); kv.push([a1.neg ? 'Reembolso al chofer en $' : 'Entregó a caja en $', a1.amt], [a2.neg ? 'Reembolso al chofer en Bs.' : 'Entregó a caja en Bs.', a2.amt]); }
+    if (r.type === 'recarga') kv.push(['Monto', T.fmtMoney(r.currency, r.amount)], ['Método', T.METHOD[r.method] || '—'], [r.method === 'efectivo' ? 'Recibo' : 'Referencia', r.ref || '—'], ['Aplicado por', r.by || '—']);
+    if (r.type === 'cierre') {
+      if (r.status === 'por_liquidar') { const b = db.balances[r.driverId] || {}; kv.push(['Saldo a liquidar en $', T.settle('usd', (b.usd || 0) + (b.debtUsd || 0)).amt], ['Saldo a liquidar en Bs.', T.settle('ves', (b.ves || 0) + (b.debtVes || 0)).amt]); }
+      if (r.liq && !r.liq.merged) kv.push(['Liquidado por', `${r.liq.by} · ${T.fmtDateTime(r.liq.ts)}`], ['Recibido / pagado en $', T.fmtUSD(r.liq.recUsd)], ['Recibido / pagado en Bs.', T.fmtVES(r.liq.recVes)], ['Deuda que pasa a la próxima guardia', [r.liq.debtUsd > 0 ? T.fmtUSD(r.liq.debtUsd) : '', r.liq.debtVes > 0 ? T.fmtVES(r.liq.debtVes) : ''].filter(Boolean).join(' y ') || 'Ninguna (paz y salvo)']);
+    }
     if (r.lat != null) kv.push(['Coordenadas GPS', `${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}${r.gpsSim ? ' (sim.)' : ''}`]);
     if (r.offline) kv.push(['Conectividad', `Registrado sin señal · sincronizado ${T.fmtDateTime(r.syncedAt)}`]);
     if (r.reviewedAt) kv.push([r.status === 'rechazado' ? 'Rechazado por' : 'Revisado por', `${r.reviewedBy} · ${T.fmtDateTime(r.reviewedAt)}`]);
@@ -194,6 +217,7 @@
 
     const canReview = (r.type === 'fuel' || r.type === 'expense') && r.status === 'pendiente';
     const canMark = (r.type === 'intento' || r.type === 'entrega') && r.status === 'pendiente';
+    const canLiq = r.type === 'cierre' && r.status === 'por_liquidar' && isAdmin(), canPaz = r.type === 'cierre' && r.status === 'liquidado' && r.liq && !r.liq.merged;
     const deducts = r.type === 'expense' || (r.type === 'fuel' && r.dispatch === 'externa');
     $('#drawer').innerHTML = `
       <div class="d-head"><div><div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><span class="badge ${TYPE_BADGE[r.type]}">${T.TYPE[r.type]}</span>${T.statusBadge(r)}</div>
@@ -206,7 +230,10 @@
         ${r.lat != null ? `<div><div class="h3">Ubicación del registro</div><div id="map"></div></div>` : ''}
       </div>
       ${canReview ? `<div class="d-foot"><button class="btn btn-red" id="drej">${ic('x', 18)} Rechazar</button><button class="btn btn-green" id="dok">${ic('check', 18)} Aprobar</button></div>` : ''}
-      ${canMark ? `<div class="d-foot"><button class="btn btn-outline" id="dmark">${ic('check', 18)} Marcar como revisado</button></div>` : ''}`;
+      ${canMark ? `<div class="d-foot"><button class="btn btn-outline" id="dmark">${ic('check', 18)} Marcar como revisado</button></div>` : ''}
+      ${canLiq ? `<div class="d-foot"><button class="btn btn-primary" id="dliq">${ic('wallet', 18)} Liquidar guardia</button></div>` : ''}
+      ${r.type === 'cierre' && r.status === 'por_liquidar' && !isAdmin() ? `<div class="d-foot">${adminOnly('La liquidación la hace el administrador al recibir el dinero.')}</div>` : ''}
+      ${canPaz ? `<div class="d-foot"><button class="btn btn-outline" id="dpaz">${ic('download', 18)} Descargar paz y salvo (PDF)</button></div>` : ''}`;
     $('#drawer').classList.add('open'); $('#dbg').classList.add('open');
     $('#dclose').onclick = closeDrawer;
     $('#drawer').querySelectorAll('[data-img]').forEach(f => f.onclick = () => T.lightbox(f.querySelector('img').src));
@@ -216,6 +243,8 @@
       $('#drej').onclick = () => askReject(id, deducts ? `Al rechazar, ${d.amount} vuelve al saldo del chofer y no se le descuenta.` : '');
     }
     if (canMark) $('#dmark').onclick = () => review(id, 'revisado');
+    if (canLiq) $('#dliq').onclick = () => askLiquidate(r.driverId);
+    if (canPaz) $('#dpaz').onclick = () => pazPDF(T.load(), id);
 
     if (map) { map.remove(); map = null; }
     if (r.lat != null && window.L) setTimeout(() => {
@@ -231,8 +260,9 @@
   function review(id, status, reason) {
     const db = T.load(), r = db.records.find(x => x.id === id);
     if (!r || r.status !== 'pendiente') return;
-    if (status === 'rechazado') { T.rejectRecord(db, r, me.name); if (reason) r.rejectReason = reason; }
-    else { r.status = status; r.reviewedAt = Date.now(); r.reviewedBy = me.name; }
+    const d = T.describe(db, r), what = r.type === 'fuel' ? 'la carga de combustible' : r.type === 'expense' ? `el gasto de ${r.category}` : '';
+    if (status === 'rechazado') { T.rejectRecord(db, r, me.name); if (reason) r.rejectReason = reason; if (what) T.notify(db, r.driverId, 'rechazo', `Te rechazaron ${what}${d.amount && d.amount !== '—' ? ' de ' + d.amount : ''}${reason ? ': ' + reason : ''}. El monto vuelve a tu saldo.`); }
+    else { r.status = status; r.reviewedAt = Date.now(); r.reviewedBy = me.name; if (status === 'aprobado' && what) T.notify(db, r.driverId, 'aprobado', `Te aprobaron ${what}${d.amount && d.amount !== '—' ? ' de ' + d.amount : ''}.`); }
     T.save(db);
     T.toast(status === 'aprobado' ? 'Registro aprobado' : status === 'rechazado' ? 'Registro rechazado. El monto volvió al saldo del chofer.' : 'Marcado como revisado', status === 'rechazado' ? '' : 'ok');
     render(); openDrawer(id);
@@ -247,50 +277,153 @@
     o.querySelector('#rok').onclick = () => { const v = o.querySelector('#rr').value.trim(); o.remove(); review(id, 'rechazado', v); };
   }
 
-  /* ---------- Saldos ---------- */
+  /* ---------- Saldos y liquidación ---------- */
+  const moneyCell = (u, v, neg) => `<div class="mc"><span>${T.fmtUSD(u)}</span><span>${T.fmtVES(v)}</span></div>`;
+  function driverState(db, u) {
+    const sh = db.shifts[u.id], onT = sh && sh.day === T.dayKey(Date.now());
+    const pend = db.records.find(r => r.type === 'cierre' && r.driverId === u.id && r.status === 'por_liquidar');
+    return { onT, pend, sh };
+  }
   function renderSaldos(db, el) {
-    const drivers = db.users.filter(u => u.role === 'chofer');
-    const recent = db.records.filter(r => r.type === 'recarga' || r.type === 'cierre').sort((a, b) => b.ts - a.ts).slice(0, 8);
+    const drivers = db.users.filter(u => u.role === 'chofer' && u.active !== false);
+    const recent = db.records.filter(r => r.type === 'recarga' || r.type === 'cierre').sort((a, b) => b.ts - a.ts).slice(0, 10);
+    const sCell = (cur, v) => v < -0.004 ? `<span class="neg-txt">${T.fmtMoney(cur, -v)}<small>la empresa le debe</small></span>` : `<span>${T.fmtMoney(cur, v)}</span>`;
+    const pendN = drivers.filter(u => driverState(db, u).pend).length;
     el.innerHTML = `
-      <div class="drv-cards">${drivers.map(u => {
-        const b = db.balances[u.id] || { usd: 0, ves: 0 }, sh = db.shifts[u.id];
-        const line = (c, l) => { const st = T.settle(c, b[c]); return `<div class="r"><span class="muted">${l} · ${st.neg ? 'reembolsar al chofer' : 'saldo'}</span><b class="num" style="color:${st.neg ? 'var(--brand-red)' : 'var(--head)'}">${st.amt}</b></div>`; };
-        const on = sh && sh.day === T.dayKey(Date.now()), un = sh && db.units.find(x => x.id === sh.unitId);
-        return `<div class="card drv"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h4>${esc(u.name)}</h4>${on ? `<span class="badge b-green">En turno</span>` : `<span class="badge b-gray">Sin turno hoy</span>`}</div>
-          <div class="hint" style="margin-bottom:8px">${on ? `Desde ${T.fmtTime(sh.ts)} · ${un ? esc(un.name) : 'Sin unidad (solo gastos)'}` : 'Debe firmar el checklist HSE para operar'}</div>
-          <div style="margin-top:4px;font-weight:600;font-size:13px">Saldo para combustible y viáticos</div>
-          ${line('usd', 'Dólares')}
-          ${line('ves', 'Bolívares')}
-          <div class="hint" style="margin-top:6px">Al cerrar la guardia, el saldo se entrega a caja y lo que esté en rojo se le reembolsa al chofer.</div></div>`;
-      }).join('')}</div>
+      ${pendN ? `<div class="card notice-bar" style="border-color:rgba(245,158,11,.55)"><span class="nb-title">${ic('clock', 18)} ${pendN} cierre${pendN === 1 ? '' : 's'} de guardia por liquidar</span><span class="hint">El chofer ya solicitó el cierre. ${isAdmin() ? 'Al recibir el dinero, presiona Liquidar.' : 'Lo liquida el administrador.'}</span></div>` : ''}
+      <div class="card"><div class="panel-card" style="padding-bottom:0"><h2>Cuentas por chofer</h2><p class="desc" style="margin-bottom:6px">Desde la última liquidación. Arriba dólares, abajo bolívares. El saldo es lo que el chofer debe entregar a caja; en rojo, lo que la empresa le debe.</p></div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Chofer</th><th>Asignado</th><th>Gastos aprobados</th><th>Pendiente de revisión</th><th>Deuda anterior</th><th>Saldo</th><th></th></tr></thead><tbody>
+      ${drivers.map(u => {
+        const a = T.account(db, u.id), st = driverState(db, u), un = st.sh && db.units.find(x => x.id === st.sh.unitId);
+        const badge = st.pend ? '<span class="badge b-amber">Cierre por liquidar</span>' : st.onT ? '<span class="badge b-green">En turno</span>' : '<span class="badge b-gray">Sin turno</span>';
+        const zero = Math.abs(a.usd.saldo) + a.usd.deuda + Math.abs(a.ves.saldo) + a.ves.deuda < 0.01;
+        const act = !isAdmin() ? '' : st.onT && !st.pend ? '<span class="hint">En turno</span>' : zero ? '<span class="hint">Al día</span>' : `<button class="btn ${st.pend ? 'btn-primary' : 'btn-outline'} btn-sm" data-liq="${u.id}">Liquidar</button>`;
+        return `<tr style="cursor:default"><td><div class="cell-main">${esc(u.name)}</div><div class="cell-sub">${st.onT && !st.pend ? (un ? esc(un.name) : 'Sin unidad (solo gastos)') : ''}</div>${badge}</td>
+          <td class="num">${moneyCell(a.usd.asig, a.ves.asig)}</td><td class="num">${moneyCell(a.usd.apr, a.ves.apr)}</td><td class="num">${moneyCell(a.usd.pend, a.ves.pend)}</td>
+          <td class="num"><div class="mc"><span class="${a.usd.deuda > 0 ? 'neg-txt' : ''}">${T.fmtUSD(a.usd.deuda)}</span><span class="${a.ves.deuda > 0 ? 'neg-txt' : ''}">${T.fmtVES(a.ves.deuda)}</span></div></td>
+          <td class="num cell-main"><div class="mc">${sCell('usd', a.usd.saldo)}${sCell('ves', a.ves.saldo)}</div></td><td>${act}</td></tr>`;
+      }).join('')}</tbody></table></div></div>
       <div class="grid2">
-        <div class="card panel-card"><h2>Recargar saldo</h2><p class="desc">El chofer lo ve en su app al instante.</p>
+        <div class="card panel-card"><h2>Asignar fondos</h2><p class="desc">El chofer lo ve en su app al instante.</p>
+          ${isAdmin() ? `
           <div class="field"><label>Chofer</label><select class="select" id="rd">${drivers.map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></div>
           <div class="form-row"><div class="field"><label>Moneda</label><select class="select" id="rc"><option value="ves">Bolívares (Bs.)</option><option value="usd">Dólares ($)</option></select></div>
           <div class="field"><label>Monto</label><input class="input" id="ra" inputmode="decimal" placeholder="0.00"></div></div>
-          <button class="btn btn-primary btn-block" id="rgo">${ic('plus', 18)} Recargar saldo</button>
+          <div class="form-row"><div class="field"><label>Método</label><select class="select" id="rm"><option value="pago_movil">Pago Móvil</option><option value="transferencia">Transferencia</option><option value="efectivo">Efectivo</option></select></div>
+          <div class="field"><label id="rrl">Número de referencia</label><input class="input" id="rr" placeholder="Ej. 58210934"></div></div>
+          <button class="btn btn-primary btn-block" id="rgo">${ic('plus', 18)} Asignar fondos</button>
           <div style="border-top:1px dashed var(--border);margin:18px 0 14px"></div>
           <h2 style="font-size:15px">Alerta de viáticos por día</h2><p class="desc">Avisa cuando un chofer pase este monto en viáticos en un día. No lo bloquea. Deja en 0 para desactivar.</p>
           <div class="form-row"><div class="field"><label>Límite en $</label><input class="input" id="vlu" inputmode="decimal" value="${(db.viatLimit || {}).usd || 0}"></div>
           <div class="field"><label>Límite en Bs.</label><input class="input" id="vlv" inputmode="decimal" value="${(db.viatLimit || {}).ves || 0}"></div></div>
-          <button class="btn btn-outline btn-block" id="vlgo">Guardar límite</button></div>
-        <div class="card panel-card"><h2>Movimientos de caja recientes</h2><p class="desc">Recargas y cierres de guardia.</p>
-          ${recent.length ? recent.map(r => { const d = T.describe(db, r); return `<div style="display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px dashed var(--border)"><div><b style="font-size:14px">${T.TYPE[r.type]} · ${esc(d.driver)}</b><div class="hint">${esc(d.detail)} · ${isToday(r.ts) ? 'Hoy' : T.fmtDate(r.ts)} ${T.fmtTime(r.ts)}</div></div><b class="num" style="color:${r.type === 'recarga' ? 'var(--green)' : 'var(--head)'}">${esc(d.amount)}</b></div>`; }).join('') : '<div class="hint">Aún no hay recargas ni cierres en esta demo.</div>'}
+          <button class="btn btn-outline btn-block" id="vlgo">Guardar límite</button>` : adminOnly('Solo el administrador puede asignar dinero, liquidar guardias y cambiar el límite de viáticos.')}</div>
+        <div class="card panel-card"><h2>Movimientos de caja recientes</h2><p class="desc">Asignaciones de fondos y cierres de guardia. Toca uno para ver el detalle.</p>
+          ${recent.length ? recent.map(r => { const d = T.describe(db, r); return `<div class="mov" data-open="${r.id}"><div><b style="font-size:14px">${T.TYPE[r.type]} · ${esc(d.driver)}</b><div class="hint">${esc(d.detail)} · ${isToday(r.ts) ? 'Hoy' : T.fmtDate(r.ts)} ${T.fmtTime(r.ts)}</div></div><div style="text-align:right">${r.type === 'recarga' ? `<b class="num" style="color:var(--green)">${esc(d.amount)}</b>` : T.statusBadge(r)}</div></div>`; }).join('') : '<div class="hint">Aún no hay movimientos.</div>'}
         </div>
       </div>`;
+    el.querySelectorAll('[data-liq]').forEach(b => b.onclick = () => askLiquidate(b.dataset.liq));
+    el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openDrawer(b.dataset.open));
+    if (!isAdmin()) return;
+    const syncRef = () => { const ef = $('#rm').value === 'efectivo'; $('#rrl').textContent = ef ? 'Número de recibo de entrega' : 'Número de referencia'; $('#rr').placeholder = ef ? 'Ej. Recibo 00234' : 'Ej. 58210934'; };
+    $('#rm').onchange = syncRef; syncRef();
     $('#rgo').onclick = () => {
-      const a = Number(String($('#ra').value).replace(',', '.'));
+      const a = Number(String($('#ra').value).replace(',', '.')), ref = $('#rr').value.trim();
       if (!(a > 0)) return T.toast('Indica un monto válido', 'err');
-      const db2 = T.load();
-      T.applyRecord(db2, { id: T.uid(), type: 'recarga', status: 'aplicado', driverId: $('#rd').value, currency: $('#rc').value, amount: a, ts: Date.now(), by: me.name });
+      if (!ref) return T.toast($('#rm').value === 'efectivo' ? 'Indica el número de recibo' : 'Indica el número de referencia', 'err');
+      const db2 = T.load(), cur = $('#rc').value, did = $('#rd').value;
+      T.applyRecord(db2, { id: T.uid(), type: 'recarga', status: 'aplicado', driverId: did, currency: cur, amount: a, method: $('#rm').value, ref, ts: Date.now(), by: me.name });
+      T.notify(db2, did, 'recarga', `Te asignaron ${T.fmtMoney(cur, a)} (${T.METHOD[$('#rm').value]} · ${ref}).`);
       T.save(db2); seen.add(db2.records[db2.records.length - 1].id);
-      T.toast(`Saldo recargado: ${T.fmtMoney($('#rc').value, a)}`, 'ok'); render();
+      T.toast(`Fondos asignados: ${T.fmtMoney(cur, a)}`, 'ok'); render();
     };
     $('#vlgo').onclick = () => {
       const n = v => { const x = Number(String(v).replace(',', '.')); return x > 0 ? x : 0; };
       const db2 = T.load(); db2.viatLimit = { usd: n($('#vlu').value), ves: n($('#vlv').value) }; T.save(db2);
       T.toast('Límite de viáticos guardado', 'ok'); render();
     };
+  }
+  function askLiquidate(driverId) {
+    if (!isAdmin()) return;
+    const db = T.load(), u = db.users.find(x => x.id === driverId), b = db.balances[driverId] || { usd: 0, ves: 0 };
+    const st = driverState(db, u);
+    if (st.onT && !st.pend) return T.toast('El chofer está en turno. Debe solicitar el cierre desde su app.', 'err');
+    const E = { usd: +(b.usd + (b.debtUsd || 0)).toFixed(2), ves: +(b.ves + (b.debtVes || 0)).toFixed(2) };
+    const row = (c, lbl) => `<div class="liq-row"><div class="liq-h"><b>${lbl}</b><span>${E[c] >= 0 ? 'Debe entregar' : 'La empresa le paga'} <b>${T.fmtMoney(c, Math.abs(E[c]))}</b></span></div>
+      <div class="field" style="margin:8px 0 0"><label>${E[c] >= 0 ? 'Monto recibido en caja' : 'Monto pagado al chofer'}</label><input class="input" data-rc="${c}" inputmode="decimal" value="${Math.abs(E[c])}"></div><div class="hint" data-df="${c}"></div></div>`;
+    const o = document.createElement('div'); o.className = 'overlay';
+    o.innerHTML = `<div class="card modal" style="max-width:480px"><h3>Liquidar guardia · ${esc(u.name)}</h3>
+      <p class="muted" style="margin-bottom:12px">Registra lo que se recibió o pagó de verdad. Si falta dinero, la diferencia pasa como deuda a su próxima guardia.</p>
+      ${row('usd', 'Dólares')}${row('ves', 'Bolívares')}
+      <div style="display:flex;gap:10px;margin-top:14px"><button class="btn btn-outline" style="flex:1" id="lx">Cancelar</button><button class="btn btn-primary" style="flex:1" id="lok">Liquidar y generar paz y salvo</button></div></div>`;
+    document.body.appendChild(o);
+    const val = c => { const x = Number(String(o.querySelector(`[data-rc="${c}"]`).value).replace(',', '.')); return x >= 0 ? x : NaN; };
+    const upd = () => ['usd', 'ves'].forEach(c => {
+      const g = val(c), h = o.querySelector(`[data-df="${c}"]`); if (isNaN(g)) { h.innerHTML = '<span class="neg-txt">Monto inválido</span>'; return; }
+      const nw = E[c] >= 0 ? E[c] - g : E[c] + g;
+      h.innerHTML = nw > 0.004 ? `<span class="neg-txt">Faltan ${T.fmtMoney(c, nw)}: pasa como deuda a su próxima guardia</span>` : nw < -0.004 ? `<span>Queda a favor del chofer: ${T.fmtMoney(c, -nw)}</span>` : `<span class="ok-txt">${ic('check', 13)} Cuadra exacto</span>`;
+    });
+    o.querySelectorAll('[data-rc]').forEach(i => i.oninput = upd); upd();
+    o.querySelector('#lx').onclick = () => o.remove();
+    o.querySelector('#lok').onclick = () => {
+      const gu = val('usd'), gv = val('ves'); if (isNaN(gu) || isNaN(gv)) return T.toast('Revisa los montos', 'err');
+      o.remove();
+      const db2 = T.load(), r = T.liquidate(db2, driverId, gu, gv, me.name); T.save(db2); seen.add(r.id);
+      T.toast('Guardia liquidada. Se descargó el comprobante.', 'ok'); render();
+      pazPDF(db2, r.id);
+    };
+  }
+  function accountRange(db, d, from, to) {
+    const a = { usd: { asig: 0, apr: 0, pend: 0, rej: 0 }, ves: { asig: 0, apr: 0, pend: 0, rej: 0 } };
+    db.records.filter(r => r.driverId === d && r.ts > from && r.ts <= to).forEach(r => {
+      if (r.type === 'recarga') a[r.currency].asig += r.amount;
+      const sp = r.type === 'expense' || (r.type === 'fuel' && r.dispatch === 'externa');
+      if (sp && r.status === 'aprobado') a[r.currency].apr += r.amount;
+      if (sp && r.status === 'pendiente') a[r.currency].pend += r.amount;
+    });
+    return a;
+  }
+  async function pazPDF(db, recId) {
+    if (!window.jspdf) return T.toast('No se pudo cargar el generador de PDF (revisa la conexión)', 'err');
+    const r = db.records.find(x => x.id === recId); if (!r || !r.liq) return;
+    const u = db.users.find(x => x.id === r.driverId) || {}, L = r.liq, a = accountRange(db, r.driverId, L.since || 0, L.ts);
+    const doc = new jspdf.jsPDF({ unit: 'pt', format: 'letter' }), W = doc.internal.pageSize.getWidth();
+    doc.setFillColor(24, 1, 97); doc.rect(0, 0, W, 74, 'F'); doc.setFillColor(228, 0, 43); doc.rect(0, 74, W, 3, 'F');
+    const lg = await loadLogo(); doc.setTextColor(255, 255, 255);
+    if (lg) doc.addImage(lg, 'PNG', 40, 18, 200, 25.1); else { doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.text('TRANSMAGOCA', 40, 40); }
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.text('Comprobante de liquidación de guardia', 40, 60);
+    doc.text('N° ' + r.id.toUpperCase().slice(0, 10), W - 40, 60, { align: 'right' });
+    const owes = L.debtUsd > 0 || L.debtVes > 0;
+    doc.setTextColor(24, 1, 97); doc.setFont('helvetica', 'bold'); doc.setFontSize(20);
+    doc.text(owes ? 'Liquidación con deuda pendiente' : 'Paz y salvo', 40, 118);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.setTextColor(40, 40, 60);
+    const info = [['Trabajador', u.name || '—'], ['Cédula', u.cedula || '—'], ['Cierre de guardia', r.byOffice ? 'Liquidado directamente en oficina' : T.fmtDateTime(r.ts)], ['Liquidación', T.fmtDateTime(L.ts)], ['Liquidado por', L.by]];
+    info.forEach(([k, v], i) => { doc.setFont('helvetica', 'bold'); doc.text(k + ':', 40, 146 + i * 17); doc.setFont('helvetica', 'normal'); doc.text(String(v), 150, 146 + i * 17); });
+    const sg = (c, v) => v < 0 ? `${T.fmtMoney(c, -v)} a favor del trabajador` : T.fmtMoney(c, v);
+    doc.autoTable({
+      startY: 240, head: [['Concepto', 'Dólares', 'Bolívares']],
+      body: [
+        ['Fondos asignados en el período', T.fmtUSD(a.usd.asig), T.fmtVES(a.ves.asig)],
+        ['Gastos aprobados', T.fmtUSD(a.usd.apr), T.fmtVES(a.ves.apr)],
+        ['Gastos pendientes de revisión', T.fmtUSD(a.usd.pend), T.fmtVES(a.ves.pend)],
+        ['Saldo a liquidar (incluye deudas anteriores)', sg('usd', L.expUsd), sg('ves', L.expVes)],
+        ['Recibido en caja / pagado al trabajador', T.fmtUSD(L.recUsd), T.fmtVES(L.recVes)],
+        ['Deuda que pasa a la próxima guardia', T.fmtUSD(L.debtUsd), T.fmtVES(L.debtVes)]
+      ],
+      styles: { fontSize: 10, cellPadding: 7 }, headStyles: { fillColor: [24, 1, 97], textColor: 255 },
+      columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' } }, margin: { left: 40, right: 40 },
+      didParseCell: h => { if (h.section === 'body' && h.row.index === 5 && owes) { h.cell.styles.textColor = [185, 28, 28]; h.cell.styles.fontStyle = 'bold'; } if (h.section === 'body' && h.row.index === 3) h.cell.styles.fontStyle = 'bold'; }
+    });
+    let y = doc.lastAutoTable.finalY + 28;
+    doc.setFontSize(10.5); doc.setTextColor(40, 40, 60);
+    const txt = owes
+      ? `Se deja constancia de que ${u.name || 'el trabajador'} entregó los montos indicados. La diferencia de ${[L.debtUsd > 0 ? T.fmtUSD(L.debtUsd) : '', L.debtVes > 0 ? T.fmtVES(L.debtVes) : ''].filter(Boolean).join(' y ')} queda registrada como deuda y se cargará a su próxima guardia.`
+      : `Se deja constancia de que ${u.name || 'el trabajador'} rindió cuentas de los fondos asignados y queda a paz y salvo con la empresa por esta guardia.`;
+    doc.text(doc.splitTextToSize(txt, W - 80), 40, y);
+    y += 110; doc.setDrawColor(120); doc.line(60, y, 260, y); doc.line(W - 260, y, W - 60, y);
+    doc.setFontSize(9.5); doc.text('Firma del trabajador', 160, y + 14, { align: 'center' }); doc.text(u.name || '', 160, y + 27, { align: 'center' });
+    doc.text('Recibido por (administración)', W - 160, y + 14, { align: 'center' }); doc.text(L.by || '', W - 160, y + 27, { align: 'center' });
+    doc.setFontSize(8); doc.setTextColor(130); doc.text(`Generado ${T.fmtDateTime(Date.now())} · TRANSMAGOCA · Documento de demostración`, 40, doc.internal.pageSize.getHeight() - 30);
+    doc.save(`TRANSMAGOCA_paz_y_salvo_${(u.name || 'chofer').replace(/\s+/g, '_')}_${T.dayKey(L.ts)}.pdf`);
   }
 
   /* ---------- Flota ---------- */
@@ -302,7 +435,7 @@
   function maintCell(u) {
     const t = maintText(u); if (!t) return '<span class="muted">—</span>';
     const cls = t.m.state === 'over' ? 'b-red' : t.m.state === 'soon' ? 'b-amber' : 'b-green';
-    return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="badge ${cls}">${t.txt}</span><span class="cell-sub">cada ${T.fmtNum(u.svc, 0)} ${u.kind === 'h' ? 'h' : 'km'}</span>${t.m.state !== 'ok' ? `<button class="btn btn-outline btn-sm" data-svc="${u.id}">Servicio hecho</button>` : ''}</div>`;
+    return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="badge ${cls}">${t.txt}</span><span class="cell-sub">cada ${T.fmtNum(u.svc, 0)} ${u.kind === 'h' ? 'h' : 'km'}</span>${t.m.state !== 'ok' && isAdmin() ? `<button class="btn btn-outline btn-sm" data-svc="${u.id}">Servicio hecho</button>` : ''}</div>`;
   }
   function maintNotice(db) {
     const list = db.units.map(u => ({ u, t: maintText(u) })).filter(x => x.t && x.t.m.state !== 'ok');
@@ -312,35 +445,202 @@
       ${list.map(({ u, t }) => `<span class="badge ${t.m.state === 'over' ? 'b-red' : 'b-amber'}">${esc(u.name)} · ${t.txt}</span>`).join('')}
       <button class="btn btn-outline btn-sm" data-tab-go="flota" style="margin-left:auto">Ver flota</button></div>`;
   }
+  const EXP_CLS = { vencido: 'b-red', d15: 'b-orange', d30: 'b-amber', ok: 'b-green', none: 'b-gray' };
+  function expNotice(db) {
+    const l = T.expirations(db); if (!l.length) return '';
+    return `<div class="card notice-bar" style="border-color:rgba(228,0,43,.45)">
+      <span class="nb-title">${ic('shield', 18)} Vencimientos</span>
+      ${l.map(e => `<span class="badge ${EXP_CLS[e.state]}">${esc(e.who)} · ${esc(e.what)} · ${e.state === 'vencido' ? 'vencido' : e.days + ' días'}</span>`).join('')}
+      <button class="btn btn-outline btn-sm" data-tab-go="${isAdmin() ? 'usuarios' : 'flota'}" style="margin-left:auto">Ver detalle</button></div>`;
+  }
+  function tankNotice(db) {
+    const t = T.tankStatus(db), msgs = [];
+    if (t.short) msgs.push(`<span class="badge b-red">Faltante en patio: ${T.fmtNum(-t.lastMed.diff, 0)} L en la medición del ${T.fmtDate(t.lastMed.ts)}</span>`);
+    if (t.state !== 'ok') msgs.push(`<span class="badge ${t.state === 'red' ? 'b-red' : 'b-amber'}">Tanque al ${T.fmtNum(t.pct * 100, 0)}% · ${T.fmtNum(t.level, 0)} L</span>`);
+    if (t.medDue) msgs.push(`<span class="badge b-amber">Medición semanal pendiente</span>`);
+    if (!msgs.length) return '';
+    return `<div class="card notice-bar" style="border-color:rgba(228,0,43,.45)"><span class="nb-title">${ic('droplet', 18)} Tanque del patio</span>${msgs.join('')}<button class="btn btn-outline btn-sm" data-tab-go="flota" style="margin-left:auto">Ver tanque</button></div>`;
+  }
   function renderFlota(db, el) {
-    const since = Date.now() - 30 * 864e5;
+    const since = Date.now() - 30 * 864e5, t = T.tankStatus(db), adm = isAdmin();
+    const docBadges = u => (u.docs || []).length ? (u.docs || []).map(d => { const e = T.expStatus(d.exp); return `<span class="badge ${EXP_CLS[e.state]}" title="Vence ${T.fmtIso(d.exp)}">${esc(d.name)}${e.state === 'ok' ? '' : ' · ' + (e.state === 'vencido' ? 'vencido' : e.days + ' d')}</span>`; }).join(' ') : '<span class="muted">—</span>';
+    const reqs = u => (u.req || []).length ? (u.req || []).map(c => `<span class="badge b-gray">${esc(T.certName(db, c))}</span>`).join(' ') : '<span class="muted">Ninguna</span>';
+    const log = db.tankLog.slice().sort((a, b) => b.ts - a.ts).slice(0, 5);
     el.innerHTML = `
-      <div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Unidad</th><th>Placa</th><th>Medición</th><th>Tanque</th><th>Última lectura</th><th>Rendimiento esperado</th><th>Cargas 30 días</th><th>Mantenimiento</th></tr></thead><tbody>
+      <div class="card panel-card tank-card"><div class="tank-top"><div><h2>${esc(db.patio.name)}</h2><p class="desc" style="margin:0">Cada despacho interno registrado en la app se descuenta solo. Capacidad ${T.fmtNum(db.tank.cap, 0)} L.</p></div>
+        ${adm ? `<div class="btns"><button class="btn btn-outline btn-sm" id="tcis">${ic('plus', 16)} Llegó una cisterna</button><button class="btn btn-outline btn-sm" id="tmed">${ic('droplet', 16)} Registrar medición</button></div>` : ''}</div>
+        <div class="tank-bar ${t.state}"><div style="width:${Math.max(0, Math.min(100, t.pct * 100))}%"></div></div>
+        <div class="tank-stats"><div><span>Nivel según sistema</span><b>${T.fmtNum(t.level, 0)} L · ${T.fmtNum(t.pct * 100, 0)}%</b></div>
+          <div><span>Última cisterna</span><b>${t.lastCis ? `${T.fmtNum(t.lastCis.liters, 0)} L · ${T.fmtDate(t.lastCis.ts)}` : '—'}</b></div>
+          <div><span>Última medición con varilla</span><b>${t.lastMed ? T.fmtDate(t.lastMed.ts) : '—'}${t.medDue ? ' <span class="badge b-amber">Pendiente</span>' : ''}</b></div>
+          <div><span>Resultado de la medición</span><b class="${t.short ? 'neg-txt' : ''}">${!t.lastMed ? '—' : t.short ? `Faltan ${T.fmtNum(-t.lastMed.diff, 0)} L` : 'Cuadra con el sistema'}</b></div></div>
+        ${log.length ? `<div class="tank-log">${log.map(e => `<div class="mov" ${e.photo ? `data-guia="${e.id}"` : ''}><div><b style="font-size:13.5px">${e.type === 'cisterna' ? `Cisterna recibida · ${T.fmtNum(e.liters, 0)} L` : `Medición · ${T.fmtNum(e.liters, 0)} L medidos`}</b><div class="hint">${T.fmtDateTime(e.ts)} · ${esc(e.by || '')}${e.guia ? ' · Guía ' + esc(e.guia) : ''}${e.type === 'medicion' && e.expected != null ? ` · sistema decía ${T.fmtNum(e.expected, 0)} L` : ''}${e.photo ? ' · ver foto' : ''}</div></div>
+          ${e.type === 'medicion' ? (e.short ? `<span class="badge b-red">Faltante ${T.fmtNum(-e.diff, 0)} L</span>` : `<span class="badge b-green">Cuadra</span>`) : '<span class="badge b-blue">Entrada</span>'}</div>`).join('')}</div>` : ''}
+        ${adm ? '' : adminOnly('Las cisternas y mediciones las registra el administrador.')}</div>
+      <div class="card tbl-wrap no-max"><table class="tbl"><thead><tr><th>Unidad</th><th>Lectura y rendimiento</th><th>Mantenimiento</th><th>Documentos</th><th>Certificaciones requeridas</th>${adm ? '<th></th>' : ''}</tr></thead><tbody>
       ${db.units.map(u => {
         const f = db.records.filter(r => r.type === 'fuel' && r.unitId === u.id && r.ts >= since && r.status !== 'rechazado');
-        return `<tr style="cursor:default"><td class="cell-main">${esc(u.name)}</td><td class="num">${esc(u.plate)}</td><td>${u.kind === 'km' ? 'Odómetro (km)' : 'Horómetro (h)'}</td><td class="num">${u.tank} L</td>
-          <td class="num">${u.kind === 'km' ? T.fmtNum(u.last, 0) + ' km' : T.fmtNum(u.last, 1) + ' h'}</td><td class="num">${T.fmtNum(u.min, 1)} – ${T.fmtNum(u.max, 1)} ${u.kind === 'km' ? 'km/L' : 'L/h'}</td>
-          <td class="num">${f.length} · ${T.fmtNum(f.reduce((s, r) => s + r.liters, 0), 0)} L</td><td>${maintCell(u)}</td></tr>`;
+        return `<tr style="cursor:default"><td><div class="cell-main">${esc(u.name)}</div><div class="cell-sub">${esc(u.plate)} · ${T.FUEL[u.fuel] || '—'} · tanque ${u.tank} L</div></td>
+          <td class="num"><div class="cell-main">${u.kind === 'km' ? T.fmtNum(u.last, 0) + ' km' : T.fmtNum(u.last, 1) + ' h'}</div><div class="cell-sub">Esperado ${T.fmtNum(u.min, 1)}–${T.fmtNum(u.max, 1)} ${u.kind === 'km' ? 'km/L' : 'L/h'} · ${f.length} carga${f.length === 1 ? '' : 's'} en 30 días</div></td>
+          <td>${maintCell(u)}</td><td><div class="badges">${docBadges(u)}</div></td><td><div class="badges">${reqs(u)}</div></td>
+          ${adm ? `<td><button class="btn btn-outline btn-sm" data-edit-unit="${u.id}">Editar</button></td>` : ''}</tr>`;
       }).join('')}</tbody></table></div>
-      <div class="card panel-card" style="max-width:760px"><h2>Registrar nueva unidad</h2><p class="desc">La capacidad del tanque y el rango de rendimiento activan los candados antifraude.</p>
-        <div class="form-row"><div class="field"><label>Nombre</label><input class="input" id="un" placeholder="Ej. Camión Cisterna Iveco"></div><div class="field"><label>Placa / código</label><input class="input" id="upl" placeholder="A00XX0X"></div></div>
-        <div class="form-row"><div class="field"><label>Tipo de medición</label><select class="select" id="uk"><option value="km">Vehículo de transporte · odómetro (km)</option><option value="h">Maquinaria / vacuum · horómetro (h)</option></select></div><div class="field"><label>Capacidad del tanque (L)</label><input class="input" id="ut" inputmode="decimal"></div></div>
-        <div class="form-row"><div class="field"><label>Lectura actual</label><input class="input" id="ul" inputmode="decimal"></div>
-          <div class="form-row" style="gap:8px"><div class="field"><label>Rend. mínimo</label><input class="input" id="umin" inputmode="decimal" placeholder="km/L o L/h"></div><div class="field"><label>Rend. máximo</label><input class="input" id="umax" inputmode="decimal"></div></div></div>
-        <div class="form-row"><div class="field"><label>Mantenimiento cada (km u horas) · opcional</label><input class="input" id="usvc" inputmode="decimal" placeholder="Ej. 250 h o 5000 km"></div><div class="field"><label>Lectura del último servicio · opcional</label><input class="input" id="ulsvc" inputmode="decimal"></div></div>
-        <button class="btn btn-primary" id="ugo">${ic('plus', 18)} Agregar unidad</button></div>`;
+      ${adm ? `<button class="btn btn-primary" id="unew">${ic('plus', 18)} Registrar nueva unidad</button>` : adminOnly('Solo el administrador puede registrar unidades, cambiar capacidades de tanque, documentos y requisitos.')}`;
+    el.querySelectorAll('[data-guia]').forEach(b => b.onclick = () => { const e = T.load().tankLog.find(x => x.id === b.dataset.guia); if (e) T.lightbox(T.photoSrc(e.photo)); });
+    if (!adm) return;
     el.querySelectorAll('[data-svc]').forEach(b => b.onclick = () => {
       const db2 = T.load(), u = db2.units.find(x => x.id === b.dataset.svc); if (!u) return;
       u.lastSvc = u.last; u.svcAt = Date.now(); T.save(db2);
       T.toast(`Servicio registrado para ${u.name}. Próximo a las ${T.fmtNum(u.last + u.svc, 0)} ${u.kind === 'h' ? 'h' : 'km'}.`, 'ok'); render();
     });
-    $('#ugo').onclick = () => {
-      const n = s => Number(String($(s).value).replace(',', '.'));
-      const name = $('#un').value.trim(), plate = $('#upl').value.trim().toUpperCase(), tank = n('#ut'), last = n('#ul'), min = n('#umin'), max = n('#umax');
-      if (!name || !plate || !(tank > 0) || !(last >= 0) || !(min > 0) || !(max > min)) return T.toast('Completa todos los campos (el máximo debe ser mayor al mínimo)', 'err');
+    el.querySelectorAll('[data-edit-unit]').forEach(b => b.onclick = () => unitModal(b.dataset.editUnit));
+    $('#unew').onclick = () => unitModal(null);
+    $('#tcis').onclick = () => tankModal('cisterna');
+    $('#tmed').onclick = () => tankModal('medicion');
+  }
+  function tankModal(type) {
+    const db = T.load(), lv = T.tankLevel(db), cis = type === 'cisterna';
+    const o = document.createElement('div'); o.className = 'overlay';
+    o.innerHTML = `<div class="card modal" style="max-width:460px"><h3>${cis ? 'Llegada de cisterna' : 'Medición del tanque con varilla'}</h3>
+      <p class="muted" style="margin-bottom:12px">${cis ? 'Los litros se suman al nivel del tanque.' : `Según el sistema, el tanque debería tener <b>${T.fmtNum(lv, 0)} L</b>. Anota lo que marca la varilla.`}</p>
+      <div class="field"><label>${cis ? 'Litros recibidos' : 'Litros medidos'}</label><input class="input" id="tl" inputmode="decimal"></div>
+      ${cis ? `<div class="field"><label>Número de guía de despacho</label><input class="input" id="tg" placeholder="Ej. GD-004513"></div>
+      <button class="btn btn-outline btn-block" id="tph" style="margin-bottom:12px">${ic('camera', 18)} Tomar foto de la guía</button>` : '<div class="hint" id="tdf" style="margin-bottom:12px"></div>'}
+      <div style="display:flex;gap:10px"><button class="btn btn-outline" style="flex:1" id="tx">Cancelar</button><button class="btn btn-primary" style="flex:1" id="tok">Guardar</button></div></div>`;
+    document.body.appendChild(o);
+    let photo = null;
+    const n = () => Number(String(o.querySelector('#tl').value).replace(',', '.'));
+    if (cis) o.querySelector('#tph').onclick = () => {
+      photo = { demo: 'recibo', head: 'GUÍA DE DESPACHO', title: 'Gasoil ' + (n() > 0 ? T.fmtNum(n(), 0) + ' L' : ''), amount: o.querySelector('#tg').value.trim(), label: 'Guía de despacho · Cisterna', ts: Date.now(), lat: db.patio.lat, lng: db.patio.lng };
+      o.querySelector('#tph').innerHTML = `${ic('check', 18)} Foto de la guía lista`; o.querySelector('#tph').classList.add('btn-green');
+    };
+    else o.querySelector('#tl').oninput = () => { const v = n(), h = o.querySelector('#tdf'); if (!(v >= 0)) { h.innerHTML = ''; return; } const d = v - lv; h.innerHTML = d < -Math.max(50, db.tank.cap * 0.005) ? `<span class="neg-txt">Faltan ${T.fmtNum(-d, 0)} L: se generará una alerta de faltante en patio</span>` : `<span class="ok-txt">Diferencia de ${T.fmtNum(d, 0)} L: dentro de lo normal</span>`; };
+    o.querySelector('#tx').onclick = () => o.remove();
+    o.querySelector('#tok').onclick = () => {
+      const v = n(); if (!(v > 0)) return T.toast('Indica los litros', 'err');
+      const db2 = T.load();
+      if (cis) {
+        const g = o.querySelector('#tg').value.trim(); if (!g) return T.toast('Indica el número de guía', 'err'); if (!photo) return T.toast('Falta la foto de la guía', 'err');
+        if (T.tankLevel(db2) + v > db2.tank.cap) return T.toast(`No cabe: el tanque quedaría por encima de su capacidad (${T.fmtNum(db2.tank.cap, 0)} L)`, 'err');
+        T.tankEvent(db2, { type: 'cisterna', ts: Date.now(), liters: v, guia: g, photo, by: me.name });
+      } else T.tankEvent(db2, { type: 'medicion', ts: Date.now(), liters: v, by: me.name });
+      T.save(db2); o.remove(); T.toast(cis ? 'Cisterna registrada' : 'Medición registrada', 'ok'); render();
+    };
+  }
+  function unitModal(id) {
+    const db = T.load(), u = id ? db.units.find(x => x.id === id) : { name: '', plate: '', kind: 'km', fuel: 'gasoil', tank: '', last: '', min: '', max: '', svc: '', lastSvc: '', req: [], docs: [{ name: 'Seguro RC', exp: '' }] };
+    const docs = (u.docs || []).map(d => ({ ...d }));
+    const o = document.createElement('div'); o.className = 'overlay';
+    const docRows = () => docs.map((d, i) => `<div class="form-row doc-row"><div class="field"><input class="input" data-dn="${i}" value="${esc(d.name)}" placeholder="Ej. RACDA"></div><div class="field"><input class="input" type="date" data-de="${i}" value="${d.exp || ''}"></div><button class="icon-btn" data-dx="${i}" title="Quitar">${ic('x', 16)}</button></div>`).join('');
+    o.innerHTML = `<div class="card modal modal-wide"><h3>${id ? 'Editar unidad' : 'Registrar nueva unidad'}</h3>
+      <div class="form-row"><div class="field"><label>Nombre</label><input class="input" id="un" value="${esc(u.name)}" placeholder="Ej. Camión Cisterna Iveco"></div><div class="field"><label>Placa / código</label><input class="input" id="upl" value="${esc(u.plate)}"></div></div>
+      <div class="form-row"><div class="field"><label>Tipo de medición</label><select class="select" id="uk" ${id ? 'disabled' : ''}><option value="km" ${u.kind === 'km' ? 'selected' : ''}>Vehículo · odómetro (km)</option><option value="h" ${u.kind === 'h' ? 'selected' : ''}>Maquinaria / vacuum · horómetro (h)</option></select></div>
+        <div class="field"><label>Combustible</label><select class="select" id="uf"><option value="gasoil" ${u.fuel === 'gasoil' ? 'selected' : ''}>Gasoil</option><option value="gasolina" ${u.fuel === 'gasolina' ? 'selected' : ''}>Gasolina</option></select></div></div>
+      <div class="form-row"><div class="field"><label>Capacidad del tanque (L)</label><input class="input" id="ut" inputmode="decimal" value="${u.tank}"></div><div class="field"><label>Lectura actual</label><input class="input" id="ul" inputmode="decimal" value="${u.last}" ${id ? 'disabled' : ''}></div></div>
+      <div class="form-row"><div class="field"><label>Rendimiento mínimo</label><input class="input" id="umin" inputmode="decimal" value="${u.min}" placeholder="km/L o L/h"></div><div class="field"><label>Rendimiento máximo</label><input class="input" id="umax" inputmode="decimal" value="${u.max}"></div></div>
+      <div class="form-row"><div class="field"><label>Mantenimiento cada (km u horas)</label><input class="input" id="usvc" inputmode="decimal" value="${u.svc || ''}"></div><div class="field"><label>Lectura del último servicio</label><input class="input" id="ulsvc" inputmode="decimal" value="${u.lastSvc ?? ''}"></div></div>
+      <div class="h3" style="margin-top:6px">Certificaciones que se necesitan para operarla</div>
+      <div class="chk-grid">${db.certCatalog.map(c => `<label class="chk-line"><input type="checkbox" data-req="${c.id}" ${(u.req || []).includes(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('')}</div>
+      <div class="h3" style="margin-top:10px">Documentos de la unidad y vencimiento</div><div id="docs">${docRows()}</div>
+      <button class="btn btn-outline btn-sm" id="dadd" style="margin-bottom:14px">${ic('plus', 16)} Agregar documento</button>
+      <div style="display:flex;gap:10px"><button class="btn btn-outline" style="flex:1" id="ux">Cancelar</button><button class="btn btn-primary" style="flex:1" id="uok">Guardar</button></div></div>`;
+    document.body.appendChild(o);
+    const bindDocs = () => {
+      o.querySelectorAll('[data-dn]').forEach(i => i.oninput = () => docs[i.dataset.dn].name = i.value);
+      o.querySelectorAll('[data-de]').forEach(i => i.onchange = () => docs[i.dataset.de].exp = i.value);
+      o.querySelectorAll('[data-dx]').forEach(b => b.onclick = () => { docs.splice(+b.dataset.dx, 1); o.querySelector('#docs').innerHTML = docRows(); bindDocs(); });
+    };
+    bindDocs();
+    o.querySelector('#dadd').onclick = () => { docs.push({ name: '', exp: '' }); o.querySelector('#docs').innerHTML = docRows(); bindDocs(); };
+    o.querySelector('#ux').onclick = () => o.remove();
+    o.querySelector('#uok').onclick = () => {
+      const n = s => Number(String(o.querySelector(s).value).replace(',', '.'));
+      const name = o.querySelector('#un').value.trim(), plate = o.querySelector('#upl').value.trim().toUpperCase(), tank = n('#ut'), last = n('#ul'), min = n('#umin'), max = n('#umax');
+      if (!name || !plate || !(tank > 0) || !(last >= 0) || !(min > 0) || !(max > min)) return T.toast('Completa nombre, placa, tanque, lectura y rendimiento (el máximo debe ser mayor al mínimo)', 'err');
+      const dd = docs.filter(d => d.name.trim()); if (dd.some(d => !d.exp)) return T.toast('Indica la fecha de vencimiento de cada documento', 'err');
       const svc = n('#usvc'), lsvc = n('#ulsvc');
-      const db2 = T.load(); db2.units.push(Object.assign({ id: 'U' + T.uid(), name, plate, kind: $('#uk').value, tank, last, min, max, lastTs: Date.now() }, svc > 0 ? { svc, lastSvc: lsvc >= 0 ? lsvc : last } : {})); T.save(db2);
-      T.toast('Unidad registrada. Ya aparece en la app de los choferes.', 'ok'); render();
+      const db2 = T.load();
+      const data = { name, plate, fuel: o.querySelector('#uf').value, tank, min, max, req: [...o.querySelectorAll('[data-req]:checked')].map(c => c.dataset.req), docs: dd.map(d => ({ name: d.name.trim(), exp: d.exp })) };
+      if (svc > 0) { data.svc = svc; data.lastSvc = lsvc >= 0 ? lsvc : last; } 
+      if (id) { const x = db2.units.find(y => y.id === id); Object.assign(x, data); if (!(svc > 0)) { delete x.svc; delete x.lastSvc; } }
+      else db2.units.push(Object.assign({ id: 'U' + T.uid(), kind: o.querySelector('#uk').value, last, lastTs: Date.now() }, data));
+      T.save(db2); o.remove(); T.toast(id ? 'Unidad actualizada' : 'Unidad registrada. Ya aparece en la app de los choferes.', 'ok'); render();
+    };
+  }
+
+  /* ---------- Usuarios ---------- */
+  function renderUsuarios(db, el) {
+    const certCell = u => { const e = Object.entries(u.certs || {}); return e.length ? e.map(([c, exp]) => { const s = T.expStatus(exp); return `<span class="badge ${EXP_CLS[s.state]}" title="Vence ${T.fmtIso(exp)}">${esc(T.certName(db, c))}${s.state === 'ok' ? '' : ' · ' + (s.state === 'vencido' ? 'vencida' : s.days + ' d')}</span>`; }).join(' ') : '<span class="muted">—</span>'; };
+    const order = { admin: 0, analista: 1, chofer: 2 };
+    const users = db.users.slice().sort((a, b) => (a.active === false) - (b.active === false) || order[a.role] - order[b.role] || a.name.localeCompare(b.name));
+    el.innerHTML = `
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn btn-primary" id="unewu">${ic('plus', 18)} Nuevo usuario</button></div>
+      <div class="card tbl-wrap no-max"><table class="tbl"><thead><tr><th>Nombre</th><th>Nivel</th><th>Contacto</th><th>Certificaciones</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${users.map(u => `<tr style="cursor:default" class="${u.active === false ? 'row-off' : ''}"><td><div class="cell-main">${esc(u.name)}</div><div class="cell-sub">Usuario: ${esc(u.user)}${u.tempPass ? ' · clave temporal' : ''}</div></td><td><span class="badge ${u.role === 'admin' ? 'b-blue' : u.role === 'analista' ? 'b-gray' : 'b-amber'}">${T.ROLE[u.role]}</span></td>
+        <td><div class="num">${esc(u.cedula || '—')}</div><div class="cell-sub">${esc(u.phone || '—')}${u.projectId ? ' · ' + esc((db.projects.find(p => p.id === u.projectId) || {}).name || '') : ''}</div></td>
+        <td><div class="badges">${u.role === 'chofer' ? certCell(u) : '<span class="muted">No aplica</span>'}</div></td>
+        <td>${u.active === false ? '<span class="badge b-gray">Inactivo</span>' : '<span class="badge b-green">Activo</span>'}</td>
+        <td><div class="row-btns"><button class="btn btn-outline btn-sm" data-ue="${u.id}">Editar</button>${u.id !== me.id ? `<button class="btn btn-outline btn-sm" data-up="${u.id}">Nueva clave</button><button class="btn btn-outline btn-sm" data-ua="${u.id}">${u.active === false ? 'Activar' : 'Desactivar'}</button>` : ''}</div></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="card panel-card" style="max-width:760px"><h2>Catálogo de certificaciones</h2><p class="desc">Se asignan a cada chofer con su vencimiento, y a cada unidad como requisito para operarla.</p>
+        <div class="badges" style="margin-bottom:14px">${db.certCatalog.map(c => { const nU = db.units.filter(u => (u.req || []).includes(c.id)).length, nP = db.users.filter(u => u.certs && u.certs[c.id]).length; return `<span class="badge b-gray">${esc(c.name)} · ${nP} persona${nP === 1 ? '' : 's'} · ${nU} unidad${nU === 1 ? '' : 'es'}</span>`; }).join(' ')}</div>
+        <div class="form-row"><div class="field"><input class="input" id="cnew" placeholder="Ej. Transporte de materiales peligrosos"></div><button class="btn btn-outline" id="cadd" style="align-self:flex-start">${ic('plus', 16)} Agregar</button></div></div>`;
+    $('#unewu').onclick = () => userModal(null);
+    el.querySelectorAll('[data-ue]').forEach(b => b.onclick = () => userModal(b.dataset.ue));
+    el.querySelectorAll('[data-up]').forEach(b => b.onclick = () => {
+      const db2 = T.load(), u = db2.users.find(x => x.id === b.dataset.up), p = String(Math.floor(1000 + Math.random() * 9000));
+      u.pass = p; u.tempPass = true; T.save(db2); render();
+      showInfo('Clave restablecida', `La nueva clave temporal de <b>${esc(u.name)}</b> es <b class="big-code">${p}</b>Entrégasela en persona o por WhatsApp. En la versión real se le pedirá cambiarla al entrar.`);
+    });
+    el.querySelectorAll('[data-ua]').forEach(b => b.onclick = () => {
+      const db2 = T.load(), u = db2.users.find(x => x.id === b.dataset.ua); u.active = u.active === false;
+      if (!u.active && db2.shifts[u.id]) T.toast(`${u.name} tenía un turno abierto: queda bloqueado para nuevos registros.`, '');
+      T.save(db2); T.toast(u.active ? `${u.name} activado` : `${u.name} desactivado. Su historial se conserva.`, 'ok'); render();
+    });
+    $('#cadd').onclick = () => {
+      const nm = $('#cnew').value.trim(); if (!nm) return T.toast('Escribe el nombre de la certificación', 'err');
+      const db2 = T.load(); if (db2.certCatalog.some(c => c.name.toLowerCase() === nm.toLowerCase())) return T.toast('Esa certificación ya existe', 'err');
+      db2.certCatalog.push({ id: 'C' + T.uid(), name: nm }); T.save(db2); T.toast('Certificación agregada', 'ok'); render();
+    };
+  }
+  function showInfo(title, html) {
+    const o = document.createElement('div'); o.className = 'overlay';
+    o.innerHTML = `<div class="card modal"><h3>${title}</h3><p class="muted" style="margin-bottom:16px">${html}</p><button class="btn btn-primary btn-block" id="ix">Entendido</button></div>`;
+    document.body.appendChild(o); o.querySelector('#ix').onclick = () => o.remove();
+  }
+  function userModal(id) {
+    const db = T.load(), u = id ? db.users.find(x => x.id === id) : { name: '', user: '', role: 'chofer', cedula: '', phone: '', projectId: '', certs: {} };
+    const o = document.createElement('div'); o.className = 'overlay';
+    o.innerHTML = `<div class="card modal modal-wide"><h3>${id ? 'Editar usuario' : 'Nuevo usuario'}</h3>
+      <div class="form-row"><div class="field"><label>Nombre y apellido</label><input class="input" id="fn" value="${esc(u.name)}"></div><div class="field"><label>Cédula</label><input class="input" id="fc" value="${esc(u.cedula || '')}" placeholder="V-00.000.000"></div></div>
+      <div class="form-row"><div class="field"><label>Teléfono</label><input class="input" id="ft" value="${esc(u.phone || '')}" placeholder="0414-000 0000"></div><div class="field"><label>Usuario</label><input class="input" id="fu" value="${esc(u.user)}" autocapitalize="none" ${id ? 'disabled' : ''}></div></div>
+      <div class="form-row"><div class="field"><label>Nivel de acceso</label><select class="select" id="fr" ${id === me.id ? 'disabled' : ''}>${Object.entries(T.ROLE).map(([k, v]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="field"><label>Proyecto principal</label><select class="select" id="fp"><option value="">Ninguno</option>${db.projects.map(p => `<option value="${p.id}" ${u.projectId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div></div>
+      <div id="fcerts"><div class="h3" style="margin-top:6px">Certificaciones y vencimiento</div><p class="hint" style="margin-bottom:8px">Marca las que tiene y su fecha de vencimiento. La app solo le deja tomar las unidades cuyos requisitos cumple.</p>
+        ${db.certCatalog.map(c => `<div class="cert-line"><label class="chk-line"><input type="checkbox" data-cc="${c.id}" ${u.certs && u.certs[c.id] ? 'checked' : ''}> ${esc(c.name)}</label><input class="input" type="date" data-cd="${c.id}" value="${(u.certs && u.certs[c.id]) || ''}"></div>`).join('')}</div>
+      ${id ? '' : '<p class="hint" style="margin:10px 0">Al guardar se genera una clave temporal de 4 dígitos.</p>'}
+      <div style="display:flex;gap:10px;margin-top:10px"><button class="btn btn-outline" style="flex:1" id="fx">Cancelar</button><button class="btn btn-primary" style="flex:1" id="fok">Guardar</button></div></div>`;
+    document.body.appendChild(o);
+    const syncRole = () => o.querySelector('#fcerts').classList.toggle('hidden', o.querySelector('#fr').value !== 'chofer');
+    o.querySelector('#fr').onchange = syncRole; syncRole();
+    o.querySelectorAll('[data-cd]').forEach(i => i.onchange = () => { if (i.value) o.querySelector(`[data-cc="${i.dataset.cd}"]`).checked = true; });
+    o.querySelector('#fx').onclick = () => o.remove();
+    o.querySelector('#fok').onclick = () => {
+      const v = s => o.querySelector(s).value.trim();
+      const name = v('#fn'), user = v('#fu').toLowerCase(), role = o.querySelector('#fr').value;
+      if (!name || !user || !v('#fc') || !v('#ft')) return T.toast('Completa nombre, cédula, teléfono y usuario', 'err');
+      if (!/^[a-z0-9._-]{3,}$/.test(user)) return T.toast('El usuario debe tener al menos 3 caracteres, sin espacios', 'err');
+      const certs = {};
+      for (const c of o.querySelectorAll('[data-cc]:checked')) { const d = o.querySelector(`[data-cd="${c.dataset.cc}"]`).value; if (!d) return T.toast('Indica el vencimiento de cada certificación marcada', 'err'); certs[c.dataset.cc] = d; }
+      const db2 = T.load();
+      if (!id && db2.users.some(x => x.user === user)) return T.toast('Ese usuario ya existe', 'err');
+      const data = { name, cedula: v('#fc'), phone: v('#ft'), role, projectId: o.querySelector('#fp').value, certs: role === 'chofer' ? certs : {} };
+      let pass = null;
+      if (id) Object.assign(db2.users.find(x => x.id === id), data);
+      else { pass = String(Math.floor(1000 + Math.random() * 9000)); const nid = (role === 'chofer' ? 'd' : 's') + T.uid(); db2.users.push(Object.assign({ id: nid, user, pass, tempPass: true, active: true }, data)); if (role === 'chofer') db2.balances[nid] = { usd: 0, ves: 0, debtUsd: 0, debtVes: 0, since: 0 }; }
+      T.save(db2); o.remove(); render();
+      if (pass) showInfo('Usuario creado', `<b>${esc(name)}</b> ya puede entrar ${role === 'chofer' ? 'a la app del teléfono' : 'al panel web'} con el usuario <b>${esc(user)}</b> y la clave temporal <b class="big-code">${pass}</b>`);
+      else T.toast('Usuario actualizado', 'ok');
     };
   }
 
@@ -494,7 +794,7 @@
   });
 
   const id = sessionStorage.getItem(SESS);
-  me = id ? T.load().users.find(u => u.id === id && u.role === 'supervisor') || null : null;
+  me = id ? T.load().users.find(u => u.id === id && (u.role === 'admin' || u.role === 'analista') && u.active !== false) || null : null;
   seen = new Set(T.load().records.map(r => r.id));
   render();
 })();
