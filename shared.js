@@ -4,7 +4,7 @@
    en tiempo real mediante el evento "storage" (funciona entre pestañas y entre marcos). */
 (function () {
   'use strict';
-  const KEY = 'tmg_demo_v4', QKEY = 'tmg_queue_v2', THEME_KEY = 'tmg_theme', NET_KEY = 'tmg_net_off', GPS_KEY = 'tmg_gps_real';
+  const KEY = 'tmg_demo_v5', QKEY = 'tmg_queue_v2', THEME_KEY = 'tmg_theme', NET_KEY = 'tmg_net_off', GPS_KEY = 'tmg_gps_real';
 
   const pad = n => String(n).padStart(2, '0');
   const uid = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-5);
@@ -64,7 +64,7 @@
   /* ---------- Datos base ---------- */
   function baseData() {
     return {
-      version: 4,
+      version: 5,
       users: [
         { id: 'd1', user: 'jperez', pass: '1234', name: 'José Pérez', role: 'chofer' },
         { id: 'd2', user: 'lrodriguez', pass: '1234', name: 'Luis Rodríguez', role: 'chofer' },
@@ -72,11 +72,11 @@
         { id: 's1', user: 'admin', pass: 'admin', name: 'María González', role: 'supervisor' }
       ],
       units: [
-        { id: 'U1', name: 'Camioneta Toyota Hilux', plate: 'A12BC3D', kind: 'km', tank: 80, last: 151480, min: 6, max: 10 },
-        { id: 'U2', name: 'Chuto Mack Granite', plate: 'A45KM8P', kind: 'km', tank: 400, last: 283200, min: 1.8, max: 3 },
+        { id: 'U1', name: 'Camioneta Toyota Hilux', plate: 'A12BC3D', kind: 'km', tank: 80, last: 151480, min: 6, max: 10, svc: 5000, lastSvc: 147600 },
+        { id: 'U2', name: 'Chuto Mack Granite', plate: 'A45KM8P', kind: 'km', tank: 400, last: 283200, min: 1.8, max: 3, svc: 10000, lastSvc: 273900 },
         { id: 'U3', name: 'Camión Vacuum International', plate: 'A77VC2T', kind: 'h', tank: 300, last: 8412, min: 12, max: 20, svc: 250, lastSvc: 8190 },
         { id: 'U4', name: 'Retroexcavadora CAT 416F', plate: 'MAQ-0416', kind: 'h', tank: 160, last: 5194, min: 6, max: 10, svc: 250, lastSvc: 4950 },
-        { id: 'U5', name: 'Toyota Land Cruiser', plate: 'A98LC5R', kind: 'km', tank: 90, last: 98760, min: 5, max: 8 }
+        { id: 'U5', name: 'Toyota Land Cruiser', plate: 'A98LC5R', kind: 'km', tank: 90, last: 98760, min: 5, max: 8, svc: 5000, lastSvc: 95000 }
       ],
       projects: [
         { id: 'P1', name: 'Taladro PDV-118', area: 'Anaco', lat: 9.4012, lng: -64.3851 },
@@ -92,10 +92,12 @@
       patio: { name: 'Tanque interno · Patio Base Anaco', lat: 9.4300, lng: -64.4600 },
       gpsRadiusKm: 0.5,
       balances: {
-        d1: { usd: { comb: 250, viat: 120 }, ves: { comb: 0, viat: 9500 } },
-        d2: { usd: { comb: 150, viat: 80 }, ves: { comb: 10000, viat: 10000 } },
-        d3: { usd: { comb: 150, viat: 135 }, ves: { comb: 5000, viat: 6000 } }
+        d1: { usd: 370, ves: 9500 },
+        d2: { usd: 230, ves: 20000 },
+        d3: { usd: 285, ves: 1500 }
       },
+      viatLimit: { usd: 40, ves: 6000 },
+      maxKmh: 90,
       records: [],
       shifts: {}
     };
@@ -110,11 +112,17 @@
 
   /* ---------- Reglas antifraude ---------- */
   // Horas imposibles: el horómetro no puede subir más horas de las que pasaron en el reloj
-  function impossibleHours(u, reading, ts) {
-    if (u.kind !== 'h' || !u.lastTs || !(reading > u.last)) return null;
+  // Km imposibles: el odómetro no puede subir más de lo que se puede recorrer a velocidad máxima en ese tiempo
+  function impossibleHours(u, reading, ts, maxKmh) {
+    if (!u.lastTs || !(reading > u.last)) return null;
     const diff = reading - u.last, el = (ts - u.lastTs) / 3600e3;
-    if (diff <= el + 0.5) return null;
-    return `Horas imposibles: el horómetro subió ${fmtNum(diff, 1)} h, pero desde la última lectura solo pasaron ${fmtNum(Math.max(el, 0), 1)} h de reloj`;
+    if (u.kind === 'h') {
+      if (diff <= el + 0.5) return null;
+      return `Horas imposibles: el horómetro subió ${fmtNum(diff, 1)} h, pero desde la última lectura solo pasaron ${fmtNum(Math.max(el, 0), 1)} h de reloj`;
+    }
+    const v = maxKmh || 90, lim = Math.max(el, 0) * v + 20;
+    if (diff <= lim) return null;
+    return `Km imposibles: el odómetro subió ${fmtNum(diff, 0)} km, pero en ${fmtNum(Math.max(el, 0), 1)} h a ${v} km/h solo se pueden recorrer ${fmtNum(lim, 0)} km`;
   }
   // Unidades en uso por otros choferes hoy
   function unitsInUse(db, exceptDriver) {
@@ -141,13 +149,23 @@
       if (perf != null && (perf < u.min || perf > u.max))
         a.push({ code: 'perf', msg: `Rendimiento anómalo: ${fmtNum(perf)} ${u.kind === 'km' ? 'km/L' : 'L/h'} (histórico de la unidad: ${fmtNum(u.min, 1)}–${fmtNum(u.max, 1)})` });
       if (r.liters > u.tank) a.push({ code: 'tank', msg: `Carga de ${fmtNum(r.liters, 0)} L supera la capacidad del tanque (${u.tank} L)` });
-      const imp = impossibleHours(u, r.reading, r.ts);
+      const imp = impossibleHours(u, r.reading, r.ts, db.maxKmh);
       if (imp) a.push({ code: 'hours', msg: imp });
     }
     if (r.type === 'entrega') {
       const u = db.units.find(x => x.id === r.unitId);
-      if (u) { const imp = impossibleHours(u, r.reading, r.ts); if (imp) a.push({ code: 'hours', msg: imp }); }
+      if (u) { const imp = impossibleHours(u, r.reading, r.ts, db.maxKmh); if (imp) a.push({ code: 'hours', msg: imp }); }
       if (r.estado === 'novedad') a.push({ code: 'novedad', msg: 'Entregó la unidad con novedad: ' + (r.obs || '') });
+    }
+    const b = db.balances[r.driverId];
+    const spends = r.type === 'expense' || (r.type === 'fuel' && r.dispatch === 'externa');
+    if (spends && b && r.amount > b[r.currency] + 0.001) {
+      const owe = r.amount - Math.max(b[r.currency], 0);
+      a.push({ code: 'reemb', msg: `Gasto sin saldo suficiente: la empresa le debe ${fmtMoney(r.currency, owe)} al chofer (reembolso)` });
+    }
+    if (r.type === 'expense' && db.viatLimit && db.viatLimit[r.currency]) {
+      const day = dayKey(r.ts), tot = db.records.filter(x => x.type === 'expense' && x.driverId === r.driverId && x.currency === r.currency && x.status !== 'rechazado' && dayKey(x.ts) === day).reduce((t, x) => t + x.amount, 0) + r.amount;
+      if (tot > db.viatLimit[r.currency]) a.push({ code: 'viatday', msg: `Viáticos del día: ${fmtMoney(r.currency, tot)}, pasa el límite de ${fmtMoney(r.currency, db.viatLimit[r.currency])}` });
     }
     if (r.type === 'intento') a.push({ code: 'block', msg: r.reason });
     if (r.type === 'hse' && r.fails && r.fails.length) a.push({ code: 'hsefail', msg: 'Checklist con fallas: ' + r.fails.join(', ') });
@@ -164,9 +182,9 @@
       const diff = r.reading - u.last;
       r.perf = (diff > 0 && r.liters > 0) ? +(u.kind === 'km' ? diff / r.liters : r.liters / diff).toFixed(2) : null;
       if (r.reading > u.last) { u.last = r.reading; u.lastTs = r.ts; }
-      if (r.dispatch === 'externa' && b) b[r.currency].comb = +(b[r.currency].comb - r.amount).toFixed(2);
+      if (r.dispatch === 'externa' && b) b[r.currency] = +(b[r.currency] - r.amount).toFixed(2);
     }
-    if (r.type === 'expense' && b) b[r.currency].viat = +(b[r.currency].viat - r.amount).toFixed(2);
+    if (r.type === 'expense' && b) b[r.currency] = +(b[r.currency] - r.amount).toFixed(2);
     if (r.type === 'hse') { const prev = db.shifts[r.driverId], day = dayKey(r.ts); db.shifts[r.driverId] = { day, ts: prev && prev.day === day ? prev.ts : r.ts, unitId: r.unitId }; }
     if (r.type === 'entrega') {
       const u = db.units.find(x => x.id === r.unitId);
@@ -174,14 +192,14 @@
       if (db.shifts[r.driverId]) db.shifts[r.driverId].unitId = null;
     }
     if (r.type === 'recarga') {
-      if (!db.balances[r.driverId]) db.balances[r.driverId] = { usd: { comb: 0, viat: 0 }, ves: { comb: 0, viat: 0 } };
-      const bb = db.balances[r.driverId][r.currency];
-      bb[r.pocket] = +(bb[r.pocket] + r.amount).toFixed(2);
+      if (!db.balances[r.driverId]) db.balances[r.driverId] = { usd: 0, ves: 0 };
+      const bb = db.balances[r.driverId];
+      bb[r.currency] = +(bb[r.currency] + r.amount).toFixed(2);
     }
     if (r.type === 'cierre' && b) {
-      r.retUsd = +(b.usd.comb + b.usd.viat).toFixed(2);
-      r.retVes = +(b.ves.comb + b.ves.viat).toFixed(2);
-      b.usd = { comb: 0, viat: 0 }; b.ves = { comb: 0, viat: 0 };
+      r.retUsd = +b.usd.toFixed(2);
+      r.retVes = +b.ves.toFixed(2);
+      b.usd = 0; b.ves = 0;
       delete db.shifts[r.driverId];
     }
     db.records.push(r);
@@ -191,8 +209,7 @@
   function rejectRecord(db, r, by) {
     const b = db.balances[r.driverId];
     if (r.status !== 'rechazado' && b) {
-      if (r.type === 'expense') b[r.currency].viat = +(b[r.currency].viat + r.amount).toFixed(2);
-      if (r.type === 'fuel' && r.dispatch === 'externa') b[r.currency].comb = +(b[r.currency].comb + r.amount).toFixed(2);
+      if (r.type === 'expense' || (r.type === 'fuel' && r.dispatch === 'externa')) b[r.currency] = +(b[r.currency] + r.amount).toFixed(2);
     }
     r.status = 'rechazado'; r.reviewedAt = Date.now(); r.reviewedBy = by || 'Supervisor';
   }
@@ -255,6 +272,8 @@
     fuel({ driverId: 'd3', unitId: 'U4', projectId: 'P1', ts: now - 2.5 * H, dispatch: 'interna', reading: 5210, liters: 140, currency: 'usd', amount: 0, method: '' });
     const e2 = S('E2');
     fuel({ driverId: 'd2', unitId: 'U3', projectId: 'P2', ts: now - 1.5 * H, dispatch: 'externa', stationId: 'E2', reading: 8420, liters: 120, currency: 'ves', amount: 3600, method: 'pago_movil', loc: { lat: +(e2.lat + 0.0205).toFixed(6), lng: +(e2.lng + 0.0081).toFixed(6) } });
+    exp({ driverId: 'd2', projectId: 'P2', ts: now - 2.2 * H, category: 'Reparación menor', currency: 'ves', method: 'pago_movil', amount: 5800, reason: 'Abrazaderas y manguera de radiador' });
+    exp({ driverId: 'd3', projectId: 'P1', ts: now - 1.8 * H, category: 'Cauchera', currency: 'ves', method: 'pago_movil', amount: 2300, reason: 'Parche de caucho delantero' });
     exp({ driverId: 'd1', projectId: 'P1', ts: now - 1 * H, category: 'Cauchera', currency: 'ves', method: 'pago_movil', amount: 1200, reason: 'Reparación de caucho trasero' });
 
     recs.sort((a, b) => a.ts - b.ts).forEach(r => {
@@ -268,7 +287,7 @@
 
   /* ---------- Almacenamiento ---------- */
   function load() {
-    try { const s = localStorage.getItem(KEY); if (s) { const d = JSON.parse(s); if (d && d.version === 4) return d; } } catch (e) { }
+    try { const s = localStorage.getItem(KEY); if (s) { const d = JSON.parse(s); if (d && d.version === 5) return d; } } catch (e) { }
     const d = seed(); save(d); return d;
   }
   function save(db) {
@@ -417,8 +436,8 @@
     } else if (r.type === 'expense') { detail = `${r.category} · ${r.reason || ''}`; amount = fmtMoney(r.currency, r.amount); }
     else if (r.type === 'hse') detail = r.noUnit ? 'Inicio de turno sin unidad de la empresa · solo gastos' : (r.fails && r.fails.length) ? `${r.fails.length} punto(s) con falla · firmado` : 'Todo conforme · firmado';
     else if (r.type === 'intento') detail = r.reason;
-    else if (r.type === 'recarga') { detail = r.pocket === 'comb' ? 'Saldo para combustible' : 'Saldo para viáticos'; amount = '+ ' + fmtMoney(r.currency, r.amount); }
-    else if (r.type === 'cierre') { detail = `Reintegra ${fmtUSD(r.retUsd)} y ${fmtVES(r.retVes)}`; }
+    else if (r.type === 'recarga') { detail = 'Saldo para combustible y viáticos'; amount = '+ ' + fmtMoney(r.currency, r.amount); }
+    else if (r.type === 'cierre') { const p2 = (v, f) => v < 0 ? `se le reembolsa ${f(-v)}` : `entrega ${f(v)}`; detail = `En $ ${p2(r.retUsd, fmtUSD)} · en Bs. ${p2(r.retVes, fmtVES)}`; }
     else if (r.type === 'entrega') { const k = r.kind || (u && u.kind); detail = `Lectura final ${k === 'h' ? fmtNum(r.reading, 1) + ' h' : fmtNum(r.reading, 0) + ' km'} · ${r.estado === 'novedad' ? 'Con novedad: ' + (r.obs || '') : 'Sin novedad'}`; }
     return { driver: d ? d.name : '—', unit: u ? u.name : '—', project: p ? p.name : '—', detail, amount };
   }
@@ -428,6 +447,8 @@
     return `<span class="badge ${c}">${t}</span>`;
   }
 
+  // Liquidación: positivo = el chofer entrega a caja; negativo = la empresa le reembolsa
+  const settle = (cur, v) => v < -0.004 ? { who: 'La empresa te debe', short: 'Reembolsar', amt: fmtMoney(cur, -v), neg: true } : { who: 'Entregar a caja', short: 'Por reintegrar', amt: fmtMoney(cur, v), neg: false };
   function toast(msg, kind = '', ms = 3200) {
     let w = document.querySelector('.toast-wrap');
     if (!w) { w = document.createElement('div'); w.className = 'toast-wrap'; document.body.appendChild(w); }
@@ -445,6 +466,6 @@
     icon, HSE_ITEMS, TYPE, METHOD, impossibleHours, maintStatus, unitsInUse, load, save, reset, applyRecord, rejectRecord, computeAlerts,
     getQueue, isOnline, isForcedOffline, setForcedOffline, effectiveDb, submit, sync,
     currentTheme, applyTheme, toggleTheme, useRealGPS, setRealGPS, getGPS,
-    demoPhoto, photoSrc, stampFile, describe, statusBadge, toast, lightbox
+    settle, demoPhoto, photoSrc, stampFile, describe, statusBadge, toast, lightbox
   };
 })();

@@ -26,7 +26,7 @@
   }
   const needsHSE = db => { const sh = db.shifts[me.id]; return !(sh && sh.day === T.dayKey(Date.now())); };
   const lastOf = (db, field) => { const r = db.records.filter(x => x.driverId === me.id && x[field]).sort((a, b) => b.ts - a.ts)[0]; return r ? r[field] : null; };
-  const balTotal = db => { const b = db.balances[me.id]; return b ? b.usd.comb + b.usd.viat + (b.ves.comb + b.ves.viat) / 1000 : 0; };
+  const balTotal = db => { const b = db.balances[me.id]; return b ? b.usd + b.ves / 1000 : 0; };
 
   /* ---------- Encabezado ---------- */
   function top() {
@@ -189,7 +189,10 @@
 
   /* ---------- Inicio ---------- */
   function renderHome(v, db) {
-    const b = db.balances[me.id] || { usd: { comb: 0, viat: 0 }, ves: { comb: 0, viat: 0 } };
+    const b = db.balances[me.id] || { usd: 0, ves: 0 };
+    const balCard = (cur, lbl) => { const v = b[cur]; return v < -0.004
+      ? `<div class="card bal neg"><div class="cur">${lbl}</div><div class="amt">${T.fmtMoney(cur, -v)}</div><div class="row"><span>La empresa te debe</span></div></div>`
+      : `<div class="card bal"><div class="cur">${lbl}</div><div class="amt">${T.fmtMoney(cur, v)}</div><div class="row"><span>Combustible y viáticos</span></div></div>`; };
     const sh = db.shifts[me.id], u = db.units.find(x => x.id === sh.unitId);
     const q = T.getQueue().filter(r => r.driverId === me.id).length;
     v.innerHTML = `
@@ -198,17 +201,15 @@
       ${q ? `<div class="queue-note">${ic('cloud', 18)} ${q} registro(s) guardado(s) en el teléfono. Se enviarán solos al volver la señal.</div>` : ''}
       <div class="section-label">Mi billetera</div>
       <div class="bal-grid">
-        <div class="card bal"><div class="cur">Dólares</div><div class="amt">${T.fmtUSD(b.usd.comb + b.usd.viat)}</div>
-          <div class="row"><span>Combustible</span><b>${T.fmtUSD(b.usd.comb)}</b></div><div class="row"><span>Viáticos</span><b>${T.fmtUSD(b.usd.viat)}</b></div></div>
-        <div class="card bal"><div class="cur">Bolívares</div><div class="amt">${T.fmtVES(b.ves.comb + b.ves.viat)}</div>
-          <div class="row"><span>Combustible</span><b>${T.fmtVES(b.ves.comb)}</b></div><div class="row"><span>Viáticos</span><b>${T.fmtVES(b.ves.viat)}</b></div></div>
+        ${balCard('usd', 'Dólares')}
+        ${balCard('ves', 'Bolívares')}
       </div>
       <div class="section-label">Registrar</div>
       <div class="actions">
-        ${u ? `<button class="action primary" data-go="fuel"><span class="ic">${ic('fuel', 22)}</span><span>Cargar combustible<small>Gasolina o gasoil · fotos en vivo</small></span></button>` : ''}
-        <button class="action ${u ? '' : 'primary'}" data-go="exp"><span class="ic">${ic('receipt', 22)}</span><span>Registrar gasto<small>Comida, peaje, cauchera, reparación</small></span></button>
-        <button class="action" data-go="hist"><span class="ic">${ic('list', 22)}</span><span>Mis registros<small>Estado de aprobación</small></span></button>
-        <button class="action" data-close="1"><span class="ic">${ic('lock', 22)}</span><span>Cerrar guardia<small>Cuadre de caja y vuelto a reintegrar</small></span></button>
+        ${u ? `<button class="action primary" data-go="fuel"><span class="ic">${ic('fuel', 22)}</span><span>Cargar combustible</span></button>` : ''}
+        <button class="action ${u ? '' : 'primary'}" data-go="exp"><span class="ic">${ic('receipt', 22)}</span><span>Registrar gasto</span></button>
+        <button class="action" data-go="hist"><span class="ic">${ic('list', 22)}</span><span>Mis registros</span></button>
+        <button class="action" data-close="1"><span class="ic">${ic('lock', 22)}</span><span>Cerrar guardia</span></button>
       </div>
       <div class="gps-row"><span style="display:flex;gap:5px;align-items:center">${ic('pin', 14)} Ubicación</span>
         <div class="seg"><button data-gps="0" class="${!T.useRealGPS() ? 'on' : ''}">Simulada</button><button data-gps="1" class="${T.useRealGPS() ? 'on' : ''}">GPS real</button></div></div>
@@ -223,20 +224,20 @@
   function fuelCheck(db) {
     const u = db.units.find(x => x.id === F.unitId);
     const r = num(F.reading), l = num(F.liters), a = num(F.amount);
-    const fraud = [], other = [];
+    const fraud = [], other = []; let c_warn = null;
     if (!isNaN(l) && l > u.tank) fraud.push(`${T.fmtNum(l, 1)} L supera la capacidad del tanque de ${u.name} (${u.tank} L).`);
-    if (!isNaN(r)) { const imp = T.impossibleHours(u, r, Date.now()); if (imp) fraud.push(imp.replace('Horas imposibles: el', 'Las horas de motor no cuadran: el') + '.'); }
+    if (!isNaN(r)) { const imp = T.impossibleHours(u, r, Date.now(), db.maxKmh); if (imp) fraud.push(imp.replace('Horas imposibles: el', 'Las horas de motor no cuadran: el').replace('Km imposibles: el', 'El kilometraje no cuadra: el') + '.'); }
     if (!isNaN(r) && r <= u.last) fraud.push(`${u.kind === 'km' ? 'El kilometraje' : 'El horómetro'} (${fmtRead(u.kind, r)}) debe ser mayor a la última lectura (${fmtRead(u.kind, u.last)}).`);
     if (F.dispatch === 'externa' && !isNaN(a)) {
-      const bal = db.balances[me.id][F.currency].comb;
-      if (a > bal) other.push(`El monto supera tu saldo de combustible en ${F.currency === 'usd' ? 'dólares' : 'bolívares'} (${T.fmtMoney(F.currency, bal)}).`);
+      const bal = db.balances[me.id][F.currency];
+      if (a > bal) c_warn = `El monto supera tu saldo en ${F.currency === 'usd' ? 'dólares' : 'bolívares'} (${T.fmtMoney(F.currency, bal)}). Se registra igual y la empresa te reembolsa ${T.fmtMoney(F.currency, a - Math.max(bal, 0))}.`;
     }
-    return { u, r, l, a, fraud, other };
+    return { u, r, l, a, fraud, other, warn: c_warn };
   }
   function showFuelAlert(db) {
     const c = fuelCheck(db), all = [...c.fraud, ...c.other], box = $('#fAlert');
     if (!box) return c;
-    box.innerHTML = all.length ? `<div class="alert-box">${ic('alert', 18)}<div>${all.map(esc).join('<br>')}</div></div>` : '';
+    box.innerHTML = (all.length ? `<div class="alert-box">${ic('alert', 18)}<div>${all.map(esc).join('<br>')}</div></div>` : '') + (c.warn ? `<div class="queue-note">${ic('wallet', 18)} ${esc(c.warn)}</div>` : '');
     $('#fl') && $('#fl').classList.toggle('bad', c.fraud.some(m => m.includes(' L supera')));
     $('#fr') && $('#fr').classList.toggle('bad', c.fraud.some(m => m.includes('debe ser mayor') || m.includes('no cuadran')));
     $('#fa') && $('#fa').classList.toggle('bad', c.other.length > 0);
@@ -264,7 +265,7 @@
         <div class="field"><label>Moneda</label>${curSeg(F)}</div>
         <div class="field"><label>Método de pago</label>${methodSeg(F)}</div>
         <div class="field"><label>Monto pagado</label><input class="input" id="fa" inputmode="decimal" placeholder="0,00" value="${esc(F.amount)}">
-          <span class="hint">Saldo para combustible: ${T.fmtMoney(F.currency, bal[F.currency].comb)}</span></div>` : `
+          <span class="hint">Saldo disponible: ${T.fmtMoney(F.currency, bal[F.currency])}</span></div>` : `
         <div class="queue-note" style="margin-bottom:14px">${ic('droplet', 18)} Despacho propio de la empresa: no descuenta de tu saldo.</div>`}
       <div class="field"><label>${isKm ? 'Kilometraje actual (odómetro)' : 'Horas de motor (horómetro)'}</label>
         <input class="input" id="fr" inputmode="decimal" placeholder="${isKm ? 'Ej. ' + (u.last + 350) : 'Ej. ' + (u.last + 8)}" value="${esc(F.reading)}">
@@ -322,10 +323,10 @@
   function newExp(db) { return { category: 'Comida', currency: 'ves', method: 'pago_movil', amount: '', reason: '', projectId: lastOf(db, 'projectId') || db.projects[0].id, photo: null }; }
   function renderExp(v, db) {
     if (!E) E = newExp(db);
-    const bal = db.balances[me.id][E.currency].viat;
+    const bal = db.balances[me.id][E.currency];
     v.innerHTML = `
       <button class="back" data-go="home">${ic('back', 18)} Inicio</button>
-      <div><div class="m-title">Registrar gasto</div><div class="m-sub">Se descuenta de tu saldo de viáticos.</div></div>
+      <div><div class="m-title">Registrar gasto</div><div class="m-sub">Se descuenta de tu saldo.</div></div>
       <div>
       <div class="field"><label>Tipo de gasto</label><div class="chips">${CATS.map(c => `<button class="chip ${E.category === c ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('')}</div></div>
       <div class="field"><label>Moneda</label>${curSeg(E)}</div>
@@ -343,24 +344,22 @@
     expHint(db, bal);
   }
   function expHint(db, bal) {
-    if (bal == null) bal = db.balances[me.id][E.currency].viat;
+    if (bal == null) bal = db.balances[me.id][E.currency];
     const a = num(E.amount), h = $('#eah'); if (!h) return;
     const after = isNaN(a) ? bal : bal - a;
-    h.innerHTML = `Disponible en viáticos: <b>${T.fmtMoney(E.currency, bal)}</b>${isNaN(a) ? '' : ` · Quedará: <b style="color:${after < 0 ? 'var(--red)' : 'inherit'}">${T.fmtMoney(E.currency, after)}</b>`}`;
-    $('#ea').classList.toggle('bad', after < 0);
-    $('#eAlert').innerHTML = after < 0 ? `<div class="alert-box">${ic('alert', 18)}<div>El monto supera tu saldo de viáticos. Solicita una recarga a la oficina.</div></div>` : '';
+    h.innerHTML = `Saldo disponible: <b>${T.fmtMoney(E.currency, bal)}</b>`;
+    $('#eAlert').innerHTML = (!isNaN(a) && after < 0) ? `<div class="queue-note">${ic('wallet', 18)} El monto supera tu saldo. Se registra igual y la empresa te reembolsa ${T.fmtMoney(E.currency, -after - Math.max(-bal, 0))} al cerrar la guardia.</div>` : '';
   }
   async function submitExp() {
     if (busy) return;
-    const db = T.effectiveDb(), a = num(E.amount), bal = db.balances[me.id][E.currency].viat;
+    const db = T.effectiveDb(), a = num(E.amount);
     if (isNaN(a) || a <= 0) return T.toast('Indica el monto', 'err');
     if (!E.reason.trim()) return T.toast('Indica el motivo del gasto', 'err');
-    if (a > bal) return T.toast('Saldo de viáticos insuficiente', 'err');
     if (!E.photo) return T.toast('Falta la foto del recibo', 'err');
     const rec = { type: 'expense', status: 'pendiente', driverId: me.id, projectId: E.projectId, ts: Date.now(), lat: E.photo.lat, lng: E.photo.lng, gpsSim: E.photo.sim, category: E.category, currency: E.currency, method: E.method, amount: a, reason: E.reason.trim(), photo: E.photo.src };
     let res;
     try { res = T.submit(rec); } catch (e) { return T.toast('Memoria de la demo llena. Restablece la demo desde el panel.', 'err'); }
-    E = null; showSuccess(res, 'Gasto registrado', db.balances[me.id][rec.currency].viat - a, rec.currency);
+    E = null; showSuccess(res, 'Gasto registrado', db.balances[me.id][rec.currency] - a, rec.currency);
   }
 
   /* ---------- Fotos (cámara en vivo) ---------- */
@@ -425,7 +424,7 @@
   function entregaCheck(db) {
     const u = db.units.find(x => x.id === D.unitId), r = num(D.reading), fraud = [];
     if (!isNaN(r) && r < u.last) fraud.push(`${u.kind === 'km' ? 'El kilometraje' : 'El horómetro'} (${fmtRead(u.kind, r)}) no puede ser menor a la última lectura (${fmtRead(u.kind, u.last)}).`);
-    if (!isNaN(r)) { const imp = T.impossibleHours(u, r, Date.now()); if (imp) fraud.push(imp.replace('Horas imposibles: el', 'Las horas de motor no cuadran: el') + '.'); }
+    if (!isNaN(r)) { const imp = T.impossibleHours(u, r, Date.now(), db.maxKmh); if (imp) fraud.push(imp.replace('Horas imposibles: el', 'Las horas de motor no cuadran: el').replace('Km imposibles: el', 'El kilometraje no cuadra: el') + '.'); }
     return { u, r, fraud };
   }
   function entregaAlert(db) {
@@ -495,12 +494,9 @@
     const db = T.effectiveDb(), b = db.balances[me.id];
     const o = document.createElement('div'); o.className = 'overlay';
     o.innerHTML = `<div class="card modal">
-      <h3>Cerrar guardia</h3><p class="muted" style="margin-bottom:14px">Cuadre de caja del turno. El saldo restante es el vuelto que debes reintegrar.</p>
-      <div class="kv" style="padding:0 0 14px">
-        <div><span>Combustible $</span><b class="num">${T.fmtUSD(b.usd.comb)}</b></div><div><span>Combustible Bs.</span><b class="num">${T.fmtVES(b.ves.comb)}</b></div>
-        <div><span>Viáticos $</span><b class="num">${T.fmtUSD(b.usd.viat)}</b></div><div><span>Viáticos Bs.</span><b class="num">${T.fmtVES(b.ves.viat)}</b></div>
-      </div>
-      <div class="queue-note" style="margin-bottom:16px;flex-direction:column;align-items:flex-start;gap:2px"><span>Debes reintegrar a caja:</span><div style="display:flex;justify-content:space-between;width:100%;font-size:19px;font-weight:800;margin-top:4px"><span>Dólares</span><span class="num">${T.fmtUSD(b.usd.comb + b.usd.viat)}</span></div><div style="display:flex;justify-content:space-between;width:100%;font-size:19px;font-weight:800"><span>Bolívares</span><span class="num">${T.fmtVES(b.ves.comb + b.ves.viat)}</span></div></div>
+      <h3>Cerrar guardia</h3><p class="muted" style="margin-bottom:14px">Cuadre de caja del turno. Lo que sobra se entrega a caja; si gastaste de más, la empresa te lo reembolsa.</p>
+      ${[['usd', 'Dólares'], ['ves', 'Bolívares']].map(([c, l]) => { const st = T.settle(c, b[c]); return `<div class="settle ${st.neg ? 'neg' : ''}"><div><span class="lbl">${l}</span><span class="who">${st.who}</span></div><b class="num">${st.amt}</b></div>`; }).join('')}
+      <div style="height:16px"></div>
       <div style="display:flex;gap:10px"><button class="btn btn-outline" style="flex:1" id="cx">Cancelar</button><button class="btn btn-primary" style="flex:1" id="cok">Confirmar cierre</button></div></div>`;
     document.body.appendChild(o);
     o.querySelector('#cx').onclick = () => o.remove();
@@ -520,7 +516,7 @@
       <div class="big ${q ? 'warn' : ''}">${ic(q ? 'cloud' : 'check', 38)}</div>
       <div class="m-title">${title}</div>
       <p class="muted">${q ? 'Sin señal: quedó guardado en el teléfono con fecha, hora y GPS. Se enviará solo al recuperar la conexión.' : 'Enviado. El supervisor ya lo ve en el panel.'}</p>
-      ${after != null ? `<p>Saldo de viáticos restante: <b>${T.fmtMoney(cur, after)}</b></p>` : ''}
+      ${after != null ? (after < -0.004 ? `<p>La empresa te debe: <b>${T.fmtMoney(cur, -after)}</b></p>` : `<p>Saldo restante: <b>${T.fmtMoney(cur, after)}</b></p>`) : ''}
       <button class="btn btn-primary btn-block" id="okgo">Volver al inicio</button></div>`;
     $('#okgo').onclick = () => { screen = 'home'; render(); };
     window.scrollTo(0, 0);

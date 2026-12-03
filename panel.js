@@ -185,8 +185,8 @@
       if (r.obs) kv.push(['Novedad', r.obs]);
       photos = `<div><div class="h3">Evidencia de entrega</div><div class="photos"><figure data-img="tab"><img src="${T.photoSrc(r.photo)}" alt=""><figcaption>Tablero al entregar</figcaption></figure><figure data-img="sig"><img src="${T.photoSrc(r.signature)}" alt="" style="object-fit:contain;background:#fff"><figcaption>Firma de entrega</figcaption></figure></div></div>`;
     }
-    if (r.type === 'recarga') kv.push(['Bolsillo', r.pocket === 'comb' ? 'Combustible' : 'Viáticos'], ['Monto', T.fmtMoney(r.currency, r.amount)], ['Aplicado por', r.by || '—']);
-    if (r.type === 'cierre') kv.push(['Reintegro en $', T.fmtUSD(r.retUsd)], ['Reintegro en Bs.', T.fmtVES(r.retVes)]);
+    if (r.type === 'recarga') kv.push(['Destino', 'Combustible y viáticos'], ['Monto', T.fmtMoney(r.currency, r.amount)], ['Aplicado por', r.by || '—']);
+    if (r.type === 'cierre') { const a1 = T.settle('usd', r.retUsd), a2 = T.settle('ves', r.retVes); kv.push([a1.neg ? 'Reembolso al chofer en $' : 'Entregó a caja en $', a1.amt], [a2.neg ? 'Reembolso al chofer en Bs.' : 'Entregó a caja en Bs.', a2.amt]); }
     if (r.lat != null) kv.push(['Coordenadas GPS', `${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}${r.gpsSim ? ' (sim.)' : ''}`]);
     if (r.offline) kv.push(['Conectividad', `Registrado sin señal · sincronizado ${T.fmtDateTime(r.syncedAt)}`]);
     if (r.reviewedAt) kv.push([r.status === 'rechazado' ? 'Rechazado por' : 'Revisado por', `${r.reviewedBy} · ${T.fmtDateTime(r.reviewedAt)}`]);
@@ -253,25 +253,27 @@
     const recent = db.records.filter(r => r.type === 'recarga' || r.type === 'cierre').sort((a, b) => b.ts - a.ts).slice(0, 8);
     el.innerHTML = `
       <div class="drv-cards">${drivers.map(u => {
-        const b = db.balances[u.id] || { usd: { comb: 0, viat: 0 }, ves: { comb: 0, viat: 0 } }, sh = db.shifts[u.id];
+        const b = db.balances[u.id] || { usd: 0, ves: 0 }, sh = db.shifts[u.id];
+        const line = (c, l) => { const st = T.settle(c, b[c]); return `<div class="r"><span class="muted">${l} · ${st.neg ? 'reembolsar al chofer' : 'saldo'}</span><b class="num" style="color:${st.neg ? 'var(--brand-red)' : 'var(--head)'}">${st.amt}</b></div>`; };
         const on = sh && sh.day === T.dayKey(Date.now()), un = sh && db.units.find(x => x.id === sh.unitId);
         return `<div class="card drv"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h4>${esc(u.name)}</h4>${on ? `<span class="badge b-green">En turno</span>` : `<span class="badge b-gray">Sin turno hoy</span>`}</div>
           <div class="hint" style="margin-bottom:8px">${on ? `Desde ${T.fmtTime(sh.ts)} · ${un ? esc(un.name) : 'Sin unidad (solo gastos)'}` : 'Debe firmar el checklist HSE para operar'}</div>
-          <div class="r"><span class="muted">Combustible $</span><b class="num">${T.fmtUSD(b.usd.comb)}</b></div>
-          <div class="r"><span class="muted">Viáticos $</span><b class="num">${T.fmtUSD(b.usd.viat)}</b></div>
-          <div class="r"><span class="muted">Combustible Bs.</span><b class="num">${T.fmtVES(b.ves.comb)}</b></div>
-          <div class="r"><span class="muted">Viáticos Bs.</span><b class="num">${T.fmtVES(b.ves.viat)}</b></div>
-          <div style="margin-top:8px;font-weight:600;font-size:13px">Por reintegrar al cierre</div>
-          <div class="r"><span class="muted">Dólares</span><b class="num" style="color:var(--head)">${T.fmtUSD(b.usd.comb + b.usd.viat)}</b></div>
-          <div class="r"><span class="muted">Bolívares</span><b class="num" style="color:var(--head)">${T.fmtVES(b.ves.comb + b.ves.viat)}</b></div></div>`;
+          <div style="margin-top:4px;font-weight:600;font-size:13px">Saldo para combustible y viáticos</div>
+          ${line('usd', 'Dólares')}
+          ${line('ves', 'Bolívares')}
+          <div class="hint" style="margin-top:6px">Al cerrar la guardia, el saldo se entrega a caja y lo que esté en rojo se le reembolsa al chofer.</div></div>`;
       }).join('')}</div>
       <div class="grid2">
         <div class="card panel-card"><h2>Recargar saldo</h2><p class="desc">El chofer lo ve en su app al instante.</p>
           <div class="field"><label>Chofer</label><select class="select" id="rd">${drivers.map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></div>
           <div class="form-row"><div class="field"><label>Moneda</label><select class="select" id="rc"><option value="ves">Bolívares (Bs.)</option><option value="usd">Dólares ($)</option></select></div>
-          <div class="field"><label>Destino</label><select class="select" id="rp"><option value="viat">Viáticos</option><option value="comb">Combustible</option></select></div></div>
-          <div class="field"><label>Monto</label><input class="input" id="ra" inputmode="decimal" placeholder="0.00"></div>
-          <button class="btn btn-primary btn-block" id="rgo">${ic('plus', 18)} Recargar saldo</button></div>
+          <div class="field"><label>Monto</label><input class="input" id="ra" inputmode="decimal" placeholder="0.00"></div></div>
+          <button class="btn btn-primary btn-block" id="rgo">${ic('plus', 18)} Recargar saldo</button>
+          <div style="border-top:1px dashed var(--border);margin:18px 0 14px"></div>
+          <h2 style="font-size:15px">Alerta de viáticos por día</h2><p class="desc">Avisa cuando un chofer pase este monto en viáticos en un día. No lo bloquea. Deja en 0 para desactivar.</p>
+          <div class="form-row"><div class="field"><label>Límite en $</label><input class="input" id="vlu" inputmode="decimal" value="${(db.viatLimit || {}).usd || 0}"></div>
+          <div class="field"><label>Límite en Bs.</label><input class="input" id="vlv" inputmode="decimal" value="${(db.viatLimit || {}).ves || 0}"></div></div>
+          <button class="btn btn-outline btn-block" id="vlgo">Guardar límite</button></div>
         <div class="card panel-card"><h2>Movimientos de caja recientes</h2><p class="desc">Recargas y cierres de guardia.</p>
           ${recent.length ? recent.map(r => { const d = T.describe(db, r); return `<div style="display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px dashed var(--border)"><div><b style="font-size:14px">${T.TYPE[r.type]} · ${esc(d.driver)}</b><div class="hint">${esc(d.detail)} · ${isToday(r.ts) ? 'Hoy' : T.fmtDate(r.ts)} ${T.fmtTime(r.ts)}</div></div><b class="num" style="color:${r.type === 'recarga' ? 'var(--green)' : 'var(--head)'}">${esc(d.amount)}</b></div>`; }).join('') : '<div class="hint">Aún no hay recargas ni cierres en esta demo.</div>'}
         </div>
@@ -280,9 +282,14 @@
       const a = Number(String($('#ra').value).replace(',', '.'));
       if (!(a > 0)) return T.toast('Indica un monto válido', 'err');
       const db2 = T.load();
-      T.applyRecord(db2, { id: T.uid(), type: 'recarga', status: 'aplicado', driverId: $('#rd').value, currency: $('#rc').value, pocket: $('#rp').value, amount: a, ts: Date.now(), by: me.name });
+      T.applyRecord(db2, { id: T.uid(), type: 'recarga', status: 'aplicado', driverId: $('#rd').value, currency: $('#rc').value, amount: a, ts: Date.now(), by: me.name });
       T.save(db2); seen.add(db2.records[db2.records.length - 1].id);
       T.toast(`Saldo recargado: ${T.fmtMoney($('#rc').value, a)}`, 'ok'); render();
+    };
+    $('#vlgo').onclick = () => {
+      const n = v => { const x = Number(String(v).replace(',', '.')); return x > 0 ? x : 0; };
+      const db2 = T.load(); db2.viatLimit = { usd: n($('#vlu').value), ves: n($('#vlv').value) }; T.save(db2);
+      T.toast('Límite de viáticos guardado', 'ok'); render();
     };
   }
 
@@ -359,6 +366,16 @@
     });
     return Object.values(g).sort((a, b) => a.project.localeCompare(b.project) || b.hours - a.hours);
   }
+  function costBy(db, list) {
+    const g = {};
+    db.units.forEach(u => { g[u.id] = { unit: u.name, kind: u.kind, dist: 0, liters: 0, usd: 0, ves: 0 }; });
+    list.filter(r => (r.type === 'fuel' || r.type === 'entrega') && r.status !== 'rechazado' && g[r.unitId]).forEach(r => {
+      const o = g[r.unitId];
+      if (r.prevReading != null && r.reading > r.prevReading) o.dist += r.reading - r.prevReading;
+      if (r.type === 'fuel') { o.liters += r.liters || 0; if (r.dispatch === 'externa') o[r.currency] += r.amount || 0; }
+    });
+    return Object.values(g).filter(o => o.dist > 0 || o.liters > 0).sort((a, b) => a.kind.localeCompare(b.kind) || b.dist - a.dist);
+  }
   const reportList = db => db.records.filter(r => inPeriod(r.ts, rep.period)).sort((a, b) => b.ts - a.ts);
   function renderReportes(db, el) {
     const list = reportList(db), m = money(list);
@@ -377,6 +394,7 @@
       </div>
       <div class="card"><div class="panel-card" style="padding-bottom:0"><h2>Por centro de costo / proyecto</h2></div><div class="tbl-wrap">${tbl(['Proyecto', 'Registros', 'Litros', 'Gasto $', 'Gasto Bs.', 'Con alerta'], byP.map(o => `<tr style="cursor:default"><td class="cell-main">${esc(o.name)}</td><td class="num">${o.n}</td><td class="num">${T.fmtNum(o.liters, 0)} L</td><td class="num">${T.fmtUSD(o.usd)}</td><td class="num">${T.fmtVES(o.ves)}</td><td>${o.alerts ? `<span class="badge b-red">${o.alerts}</span>` : '0'}</td></tr>`))}</div></div>
       <div class="card"><div class="panel-card" style="padding-bottom:0"><h2>Horas de equipo por taladro</h2><p class="desc" style="margin-bottom:6px">Horas de motor de maquinaria y vacuum en cada centro de costo. Base para facturar al cliente por hora.</p></div><div class="tbl-wrap">${tbl(['Proyecto / Taladro', 'Equipo', 'Horas trabajadas', 'Litros', 'Consumo'], hoursBy(db, list).map(o => `<tr style="cursor:default"><td class="cell-main">${esc(o.project)}</td><td>${esc(o.unit)}</td><td class="num cell-main">${T.fmtNum(o.hours, 1)} h</td><td class="num">${T.fmtNum(o.liters, 0)} L</td><td class="num">${T.fmtNum(o.liters / o.hours)} L/h</td></tr>`))}</div></div>
+      <div class="card"><div class="panel-card" style="padding-bottom:0"><h2>Costo por km / hora de cada unidad</h2><p class="desc" style="margin-bottom:6px">Combustible pagado en estación entre lo recorrido. El despacho del tanque de patio no tiene costo aquí.</p></div><div class="tbl-wrap">${tbl(['Unidad', 'Recorrido', 'Litros', 'Gasto $', 'Gasto Bs.', 'Costo $ por km/h', 'Costo Bs. por km/h'], costBy(db, list).map(o => { const un = o.kind === 'h' ? 'h' : 'km', dd = o.kind === 'h' ? 1 : 0; return `<tr style="cursor:default"><td class="cell-main">${esc(o.unit)}</td><td class="num">${T.fmtNum(o.dist, dd)} ${un}</td><td class="num">${T.fmtNum(o.liters, 0)} L</td><td class="num">${T.fmtUSD(o.usd)}</td><td class="num">${T.fmtVES(o.ves)}</td><td class="num cell-main">${o.dist > 0 && o.usd ? T.fmtUSD(o.usd / o.dist) + ' / ' + un : '—'}</td><td class="num cell-main">${o.dist > 0 && o.ves ? T.fmtVES(o.ves / o.dist) + ' / ' + un : '—'}</td></tr>`; }))}</div></div>
       <div class="grid2">
         <div class="card"><div class="panel-card" style="padding-bottom:0"><h2>Por unidad</h2></div><div class="tbl-wrap">${tbl(['Unidad', 'Cargas', 'Litros', 'Rend. promedio'], byU.map(o => { const u = db.units.find(x => x.name === o.name); const avg = o.perf.length ? o.perf.reduce((a, b) => a + b, 0) / o.perf.length : null; return `<tr style="cursor:default"><td class="cell-main">${esc(o.name)}</td><td class="num">${o.n}</td><td class="num">${T.fmtNum(o.liters, 0)} L</td><td class="num">${avg != null ? T.fmtNum(avg) + (u && u.kind === 'h' ? ' L/h' : ' km/L') : '—'}</td></tr>`; }))}</div></div>
         <div class="card"><div class="panel-card" style="padding-bottom:0"><h2>Por chofer</h2></div><div class="tbl-wrap">${tbl(['Chofer', 'Registros', 'Gasto $', 'Gasto Bs.', 'Alertas'], byD.map(o => `<tr style="cursor:default"><td class="cell-main">${esc(o.name)}</td><td class="num">${o.n}</td><td class="num">${T.fmtUSD(o.usd)}</td><td class="num">${T.fmtVES(o.ves)}</td><td>${o.alerts ? `<span class="badge b-red">${o.alerts}</span>` : '0'}</td></tr>`))}</div></div>
@@ -415,6 +433,7 @@
       .map(o => ({ Unidad: o.name, Cargas: o.n, Litros: +o.liters.toFixed(1), 'Rendimiento promedio': o.perf.length ? +(o.perf.reduce((a, b) => a + b, 0) / o.perf.length).toFixed(2) : '' }));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(byU), 'Por unidad');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hoursBy(db, list).map(o => ({ 'Proyecto / Taladro': o.project, Equipo: o.unit, 'Horas trabajadas': +o.hours.toFixed(1), Litros: +o.liters.toFixed(1), 'L/h': +(o.liters / o.hours).toFixed(2) })).concat([])), 'Horas por taladro');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(costBy(db, list).map(o => ({ Unidad: o.unit, Medición: o.kind === 'h' ? 'Horas' : 'Km', Recorrido: +o.dist.toFixed(1), Litros: +o.liters.toFixed(1), 'Gasto USD': +o.usd.toFixed(2), 'Gasto VES': +o.ves.toFixed(2), 'USD por km/h': o.dist > 0 ? +(o.usd / o.dist).toFixed(3) : '', 'VES por km/h': o.dist > 0 ? +(o.ves / o.dist).toFixed(2) : '' }))), 'Costo por unidad');
     XLSX.writeFile(wb, stampName('xlsx'));
     T.toast(`Excel generado · ${list.length} registros (${period})`, 'ok');
   }
@@ -453,6 +472,8 @@
     doc.autoTable({ startY: doc.lastAutoTable.finalY + 20, head: [['Centro de costo / Proyecto', 'Registros', 'Litros', 'Gasto $', 'Gasto Bs.', 'Con alerta']], body: byP.map(o => [o.name, o.n, T.fmtNum(o.liters, 0) + ' L', T.fmtUSD(o.usd), T.fmtVES(o.ves), o.alerts]), styles: { fontSize: 8.5 }, headStyles: { fillColor: [24, 1, 97] }, margin: { left: 36, right: 36 } });
     const hb = hoursBy(db, list);
     if (hb.length) doc.autoTable({ startY: doc.lastAutoTable.finalY + 20, head: [['Taladro / Proyecto', 'Equipo', 'Horas trabajadas', 'Litros', 'Consumo']], body: hb.map(o => [o.project, o.unit, T.fmtNum(o.hours, 1) + ' h', T.fmtNum(o.liters, 0) + ' L', T.fmtNum(o.liters / o.hours) + ' L/h']), styles: { fontSize: 8.5 }, headStyles: { fillColor: [24, 1, 97] }, margin: { left: 36, right: 36 } });
+    const cb = costBy(db, list);
+    if (cb.length) doc.autoTable({ startY: doc.lastAutoTable.finalY + 20, head: [['Unidad', 'Recorrido', 'Litros', 'Gasto $', 'Gasto Bs.', 'Costo $ por km/h', 'Costo Bs. por km/h']], body: cb.map(o => { const un = o.kind === 'h' ? 'h' : 'km'; return [o.unit, T.fmtNum(o.dist, o.kind === 'h' ? 1 : 0) + ' ' + un, T.fmtNum(o.liters, 0) + ' L', T.fmtUSD(o.usd), T.fmtVES(o.ves), o.dist > 0 && o.usd ? T.fmtUSD(o.usd / o.dist) + ' / ' + un : '—', o.dist > 0 && o.ves ? T.fmtVES(o.ves / o.dist) + ' / ' + un : '—']; }), styles: { fontSize: 8.5 }, headStyles: { fillColor: [24, 1, 97] }, margin: { left: 36, right: 36 } });
     doc.save(stampName('pdf'));
     T.toast(`PDF generado · ${list.length} registros (${period})`, 'ok');
   }
