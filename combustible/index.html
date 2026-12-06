@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TRANSMAGOCA · Control de combustible</title>
+
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<script src="shared.js"></script>
+<script>TMG.applyTheme()</script>
+<style>
+  .hero{background:#180161;color:#fff;padding:28px 24px 90px}
+  .hero .in{max-width:1080px;margin:0 auto}
+  .hero nav{display:flex;justify-content:space-between;align-items:center;margin-bottom:56px}
+  .hero h1{font-size:clamp(28px,4.4vw,46px);line-height:1.08;letter-spacing:-.025em;max-width:760px}
+  .hero h1 span{color:#FFB81C}
+  .hero p{margin-top:14px;font-size:17px;color:#C9D7E8;max-width:620px}
+  .wrap{max-width:1080px;margin:-56px auto 40px;padding:0 24px;display:grid;gap:18px}
+  .cards{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:18px}
+  .go{padding:24px;display:flex;flex-direction:column;gap:10px;text-decoration:none;color:inherit;transition:transform .15s}
+  .go:hover{transform:translateY(-3px)}
+  .go .ico{width:48px;height:48px;border-radius:12px;display:grid;place-items:center;background:var(--soft);color:var(--head)}
+  .go.main .ico{background:#FFB81C;color:#180161}
+  .go h3{font-size:18px;color:var(--head)}
+  .go p{color:var(--muted);font-size:14px;flex:1}
+  .go .cta{font-weight:700;color:var(--head);display:flex;gap:6px;align-items:center}
+  .creds{padding:20px 24px;display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
+  .creds div span{display:block;font-size:12px;color:var(--muted);font-weight:600}
+  .creds code{font-family:inherit;font-weight:700;color:var(--head)}
+  .note{font-size:13px;color:var(--muted);text-align:center;padding:6px 0 10px}
+  @media(max-width:860px){.cards{grid-template-columns:1fr}.creds{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<section class="hero"><div class="in">
+  <nav><img src="logo-blanco.svg" alt="TRANSMAGOCA" style="width:220px;display:block">
+    <button class="icon-btn" data-theme-icon onclick="TMG.toggleTheme()" title="Modo día / noche"></button></nav>
+  <h1>Control de <span>gasolina y gasoil</span> en tiempo real</h1>
+  <p>Una aplicación para choferes y supervisor de campo, y un panel para la oficina, conectados a la misma base de datos.</p>
+</div></section>
+<main class="wrap">
+  <div class="cards">
+    <a class="card go main" href="demo.html"><div class="ico" id="i1"></div><h3>Demostración en vivo, lado a lado</h3><p>El teléfono y el panel de la oficina en la misma pantalla. Lo que se registra en campo aparece al instante en la oficina.</p><span class="cta">Abrir demostración →</span></a>
+    <a class="card go" href="chofer.html"><div class="ico" id="i2"></div><h3>Aplicación de campo</h3><p>Toma y entrega de unidad con nivel de combustible, cargas en estación, gasoil del tanque con aprobación del supervisor, devolución del dinero y modo sin señal.</p><span class="cta">Abrir aplicación →</span></a>
+    <a class="card go" href="panel.html"><div class="ico" id="i3"></div><h3>Panel de la oficina</h3><p>Asignación diaria en Bs. con tasa BCV, devoluciones y deudas, tanque con contador, alertas, flota, mantenimiento y reportes por unidad.</p><span class="cta">Abrir panel →</span></a>
+  </div>
+  <div class="card creds">
+    <div><span>Chofer</span><code>jperez</code> · <code>1234</code></div>
+    <div><span>Chofer</span><code>lrodriguez</code> · <code>1234</code></div>
+    <div><span>Supervisor de campo</span><code>supervisor</code> · <code>1234</code></div>
+    <div><span>Administrador</span><code>admin</code> · <code>admin</code></div>
+    <div><span>Analista</span><code>analista</code> · <code>analista</code></div>
+  </div>
+  <p class="note">Prototipo de demostración con datos de ejemplo. En el teléfono, la aplicación se puede instalar en la pantalla de inicio.</p>
+</main>
+<script>
+  document.getElementById('i1').innerHTML = TMG.icon('activity', 24);
+  document.getElementById('i2').innerHTML = TMG.icon('fuel', 24);
+  document.getElementById('i3').innerHTML = TMG.icon('file', 24);
+  TMG.applyTheme();
+</script>
+</body>
+</html>
