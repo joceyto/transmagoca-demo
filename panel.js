@@ -49,7 +49,8 @@
     </div></div>`;
     $('#fill').onclick = e => { e.preventDefault(); $('#lu').value = 'admin'; $('#lp').value = 'admin'; };
     $('#fill2').onclick = e => { e.preventDefault(); $('#lu').value = 'analista'; $('#lp').value = 'analista'; };
-    const go = () => {
+    const go = async () => {
+      await T.ready;
       const u = T.load().users.find(x => x.user === $('#lu').value.trim().toLowerCase());
       const err = m => { $('#lerr').classList.remove('hidden'); $('#lerr').innerHTML = ic('alert', 18) + `<span>${m}</span>`; };
       if (!u || u.pass !== $('#lp').value) return err('Usuario o contraseña incorrectos.');
@@ -86,7 +87,7 @@
         <header class="p-head">
           <div><h1>${title}</h1><div class="sub">${sub} · ${now.toLocaleDateString('es-VE', { weekday: 'long', day: 'numeric', month: 'long' })}</div></div>
           <div class="right">
-            <span class="live"><span class="dot"></span>En vivo</span>
+            <span class="live" id="cloudChip"></span>
             <button class="icon-btn" id="themeBtn" data-theme-icon title="Modo día / noche"></button>
             <div style="text-align:right;line-height:1.2"><b style="font-size:13.5px;color:var(--head)">${esc(me.name)}</b><div class="hint">${T.ROLE[me.role] || ''}</div></div>
             <button class="icon-btn" id="outBtn" title="Salir">${ic('logout', 18)}</button>
@@ -94,7 +95,7 @@
         </header>
         <div class="p-content" id="content"></div>
       </section></div>`;
-    T.applyTheme();
+    T.applyTheme(); paintCloud();
     $('#themeBtn').onclick = () => T.toggleTheme();
     $('#outBtn').onclick = () => { sessionStorage.removeItem(SESS); me = null; closeDrawer(); render(); };
     if ($('#reset')) $('#reset').onclick = e => { e.preventDefault(); if (confirm('¿Restablecer todos los datos de prueba?')) { T.reset(); seen = new Set(T.load().records.map(r => r.id)); fresh.clear(); closeDrawer(); render(); T.toast('Datos de prueba restablecidos', 'ok'); } };
@@ -888,6 +889,8 @@
   window.addEventListener('storage', e => {
     if (e.key !== T.KEY || !me) return;
     const db = T.load();
+    // La primera descarga desde la nube no se anuncia como registros nuevos
+    if (!cloudReady) { db.records.forEach(r => seen.add(r.id)); render(); return; }
     const nuevos = db.records.filter(r => !seen.has(r.id));
     nuevos.forEach(r => { seen.add(r.id); fresh.add(r.id); });
     nuevos.sort((a, b) => a.ts - b.ts).slice(-3).forEach(r => {
@@ -899,6 +902,16 @@
     if (keep && nuevos.length === 0) openDrawer(keep);
   });
 
+  // Estado de la conexión con la nube en el encabezado
+  const CLOUD_TXT = { local: ['En vivo', ''], conectando: ['Conectando…', 'wait'], ok: ['En la nube', ''], guardando: ['Guardando…', 'wait'], sinred: ['Sin conexión', 'off'], error: ['Sin sincronizar', 'bad'] };
+  function paintCloud() {
+    const el = $('#cloudChip'); if (!el) return;
+    const [t, c] = CLOUD_TXT[T.cloudStatus()] || CLOUD_TXT.local;
+    el.className = 'live ' + c; el.innerHTML = `<span class="dot"></span>${t}`;
+    el.title = T.CLOUD ? 'Los datos se guardan en la nube y se comparten con la aplicación de los choferes' : '';
+  }
+  window.addEventListener('tmg:cloud', paintCloud);
+  let cloudReady = !T.CLOUD; T.ready.then(() => { cloudReady = true; });
   const id = sessionStorage.getItem(SESS);
   me = id ? T.load().users.find(u => u.id === id && (u.role === 'admin' || u.role === 'analista') && u.active !== false) || null : null;
   seen = new Set(T.load().records.map(r => r.id));

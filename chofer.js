@@ -162,7 +162,8 @@
       </div>`;
     T.applyTheme(); $('#themeBtn2').onclick = () => T.toggleTheme();
     v.querySelectorAll('[data-fill]').forEach(b => b.onclick = () => { $('#lu').value = b.dataset.fill; $('#lp').value = '1234'; });
-    const go = () => {
+    const go = async () => {
+      await T.ready;
       const u = T.load().users.find(x => x.user === $('#lu').value.trim().toLowerCase());
       const err = m => { $('#lerr').classList.remove('hidden'); $('#lerr').innerHTML = ic('alert', 18) + `<span>${m}</span>`; };
       if (!u || u.pass !== $('#lp').value) return err('Usuario o contraseña incorrectos.');

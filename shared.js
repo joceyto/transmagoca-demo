@@ -467,15 +467,174 @@
   }
 
   /* ---------- Almacenamiento ---------- */
+  // Copia local en el equipo (funciona sin señal) + copia central en Supabase cuando está configurada
   function load() {
     try { const s = localStorage.getItem(KEY); if (s) { const d = JSON.parse(s); if (d && d.version === 7) return d; } } catch (e) { }
-    const d = seed(); save(d); return d;
+    const d = seed(); saveLocal(d); return d;
   }
-  function save(db) {
+  function saveLocal(db) {
     try { localStorage.setItem(KEY, JSON.stringify(db)); return true; }
     catch (e) { console.warn('Almacenamiento lleno', e); return false; }
   }
-  function reset() { localStorage.removeItem(KEY); localStorage.removeItem(QKEY); const d = seed(); save(d); return d; }
+  function save(db) {
+    if (!saveLocal(db)) return false;
+    if (CLOUD) { localStorage.setItem(DIRTY_KEY, '1'); schedulePush(); }
+    return true;
+  }
+  function reset() {
+    localStorage.removeItem(KEY); localStorage.removeItem(QKEY);
+    const d = seed(); saveLocal(d);
+    if (CLOUD) forceCloud(d);
+    return d;
+  }
+
+  /* ---------- Nube (Supabase) ---------- */
+  const SB_URL = 'https://jqhncvdvwyoiabihwwbd.supabase.co', SB_KEY = 'sb_publishable_bXuSa2w4OFSXBSWzimx6ww_NR8PnP9e';
+  const CLOUD = !!(SB_URL && SB_KEY);
+  const BASE_KEY = 'tmg_base_v1', REV_KEY = 'tmg_rev_v1', DIRTY_KEY = 'tmg_dirty_v1', ROW = 'main', BUCKET = 'fotos';
+  let pushing = false, pushTimer = null, cloudState = CLOUD ? 'conectando' : 'local', readyFn;
+  const ready = new Promise(r => { readyFn = r; });
+  if (!CLOUD) readyFn();
+  const sbHead = extra => Object.assign({ apikey: SB_KEY }, SB_KEY.startsWith('sb_') ? {} : { Authorization: 'Bearer ' + SB_KEY }, extra || {});
+  const sbRest = (q, opt) => fetch(SB_URL + '/rest/v1/state' + q, Object.assign({ cache: 'no-store' }, opt, { headers: sbHead(Object.assign({ 'Content-Type': 'application/json' }, (opt || {}).headers)) }))
+    .then(async r => { if (!r.ok) throw new Error('nube ' + r.status); const t = await r.text(); return t ? JSON.parse(t) : null; });
+  const getRev = () => +(localStorage.getItem(REV_KEY) || 0);
+  const getBase = () => { try { return JSON.parse(localStorage.getItem(BASE_KEY) || 'null'); } catch (e) { return null; } };
+  function setSynced(data, rev) {
+    try { localStorage.setItem(BASE_KEY, JSON.stringify(data)); } catch (e) { }
+    localStorage.setItem(REV_KEY, String(rev));
+  }
+  function setCloudState(st) {
+    if (st === cloudState) return;
+    cloudState = st; window.dispatchEvent(new CustomEvent('tmg:cloud', { detail: st }));
+  }
+  // Avisa a las pantallas abiertas que llegaron datos nuevos (mismo aviso que entre pestañas)
+  function announce() { try { window.dispatchEvent(new StorageEvent('storage', { key: KEY })); } catch (e) { } }
+
+  // Unión de cambios: lo que cambió aquí + lo que cambió en la nube desde la última sincronización
+  const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+  function deq(a, b) {
+    if (a === b) return true;
+    if (typeof a !== typeof b || !a || !b || typeof a !== 'object') return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => deq(x, b[i]));
+    const ka = Object.keys(a), kb = Object.keys(b);
+    return ka.length === kb.length && ka.every(k => k in b && deq(a[k], b[k]));
+  }
+  const idArr = a => Array.isArray(a) && a.length > 0 && a.every(x => isObj(x) && x.id != null);
+  function merge3(b, l, r, path) {
+    if (deq(l, b)) return clone(r);
+    if (deq(r, b)) return clone(l);
+    if (deq(l, r)) return clone(l);
+    if (typeof l === 'number' && typeof r === 'number' && typeof b === 'number' && path.indexOf('.balances.') === 0) return +(r + (l - b)).toFixed(2);
+    if (Array.isArray(l) && Array.isArray(r)) {
+      if ((idArr(l) || !l.length) && (idArr(r) || !r.length) && (b == null || idArr(b) || (Array.isArray(b) && !b.length))) {
+        const B = new Map((b || []).map(x => [x.id, x])), L = new Map(l.map(x => [x.id, x])), R = new Map(r.map(x => [x.id, x])), out = [];
+        r.forEach(x => {
+          if (L.has(x.id)) out.push(merge3(B.get(x.id), L.get(x.id), x, path + '[]'));
+          else if (!B.has(x.id) || !deq(x, B.get(x.id))) out.push(clone(x));
+        });
+        l.forEach(x => {
+          if (R.has(x.id)) return;
+          if (!B.has(x.id) || !deq(x, B.get(x.id))) out.push(clone(x));
+        });
+        return out;
+      }
+      return clone(l);
+    }
+    if (isObj(l) && isObj(r)) {
+      const bo = isObj(b) ? b : {}, out = {};
+      new Set([...Object.keys(r), ...Object.keys(l)]).forEach(k => {
+        const inB = k in bo, inL = k in l, inR = k in r;
+        if (!inL) { if (!(inB && deq(r[k], bo[k]))) out[k] = clone(r[k]); return; }
+        if (!inR) { if (!(inB && deq(l[k], bo[k]))) out[k] = clone(l[k]); return; }
+        out[k] = merge3(inB ? bo[k] : undefined, l[k], r[k], path + '.' + k);
+      });
+      return out;
+    }
+    return clone(l);
+  }
+
+  // Las fotos se suben al almacenamiento de archivos y en los datos queda solo su enlace
+  async function uploadPhotos(db) {
+    const found = [];
+    (function walk(o) {
+      if (!o || typeof o !== 'object') return;
+      for (const k in o) {
+        const v = o[k];
+        if (typeof v === 'string' && v.length > 1500 && v.indexOf('data:image/') === 0) found.push([o, k, v]);
+        else if (v && typeof v === 'object') walk(v);
+      }
+    })(db);
+    let n = 0;
+    for (const [o, k, v] of found) {
+      const mime = v.slice(5, v.indexOf(';')), name = uid() + (mime === 'image/png' ? '.png' : '.jpg');
+      const blob = await (await fetch(v)).blob();
+      const res = await fetch(`${SB_URL}/storage/v1/object/${BUCKET}/${name}`, { method: 'POST', headers: sbHead({ 'Content-Type': mime }), body: blob });
+      if (!res.ok && res.status !== 409) throw new Error('foto ' + res.status);
+      o[k] = `${SB_URL}/storage/v1/object/public/${BUCKET}/${name}`; n++;
+    }
+    return n;
+  }
+
+  function schedulePush() { clearTimeout(pushTimer); pushTimer = setTimeout(push, 250); }
+  async function push() {
+    if (!CLOUD || pushing || !isOnline() || localStorage.getItem(DIRTY_KEY) !== '1') return;
+    pushing = true; setCloudState('guardando');
+    try {
+      for (let i = 0; i < 5; i++) {
+        let local = load();
+        if (await uploadPhotos(local)) saveLocal(local);
+        local = load();
+        const rev = getRev();
+        const rows = await sbRest(`?id=eq.${ROW}&rev=eq.${rev}&select=rev`, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ data: local, rev: rev + 1, updated_at: new Date().toISOString() }) });
+        if (rows && rows.length) {
+          setSynced(local, rev + 1);
+          if (deq(load(), local)) localStorage.removeItem(DIRTY_KEY);
+          setCloudState('ok'); return;
+        }
+        // Otro equipo guardó primero: se unen los cambios y se vuelve a intentar
+        const remote = await fetchRemote();
+        if (!remote) { await createRow(local); continue; }
+        const base = getBase(), merged = base ? merge3(base, local, remote.data, '') : remote.data;
+        saveLocal(merged); setSynced(remote.data, remote.rev); announce();
+      }
+      setCloudState('error');
+    } catch (e) { console.warn(e); setCloudState(isOnline() ? 'error' : 'sinred'); }
+    finally { pushing = false; }
+  }
+  async function fetchRemote() {
+    const rows = await sbRest(`?id=eq.${ROW}&select=data,rev`);
+    return rows && rows.length ? rows[0] : null;
+  }
+  const createRow = data => sbRest('', { method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' }, body: JSON.stringify({ id: ROW, data, rev: 1 }) }).then(() => setSynced(data, 1));
+  async function pull() {
+    if (!CLOUD || pushing || !isOnline()) return;
+    try {
+      const head = await sbRest(`?id=eq.${ROW}&select=rev`);
+      if (!head || !head.length) {
+        const first = load(); if (await uploadPhotos(first)) saveLocal(first);
+        await createRow(first); localStorage.removeItem(DIRTY_KEY); setCloudState('ok'); return;
+      }
+      if (head[0].rev === getRev() && getBase()) { setCloudState('ok'); if (localStorage.getItem(DIRTY_KEY) === '1') push(); return; }
+      const remote = await fetchRemote(); if (!remote || pushing) return;
+      const dirty = localStorage.getItem(DIRTY_KEY) === '1', base = getBase();
+      const next = dirty && base ? merge3(base, load(), remote.data, '') : remote.data;
+      saveLocal(next); setSynced(remote.data, remote.rev);
+      if (!dirty || !base) localStorage.removeItem(DIRTY_KEY);
+      setCloudState('ok'); announce();
+      if (localStorage.getItem(DIRTY_KEY) === '1') push();
+    } catch (e) { console.warn(e); setCloudState(isOnline() ? 'error' : 'sinred'); }
+  }
+  async function forceCloud(data) {
+    try {
+      const remote = await fetchRemote();
+      if (!remote) { await createRow(data); return; }
+      await sbRest(`?id=eq.${ROW}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ data, rev: remote.rev + 1, updated_at: new Date().toISOString() }) });
+      setSynced(data, remote.rev + 1); localStorage.removeItem(DIRTY_KEY); setCloudState('ok');
+    } catch (e) { console.warn(e); setCloudState('error'); }
+  }
+  const cloudStatus = () => cloudState;
 
   /* ---------- Red / cola sin señal ---------- */
   const getQueue = () => { try { return JSON.parse(localStorage.getItem(QKEY) || '[]'); } catch (e) { return []; } };
@@ -666,8 +825,17 @@
     o.innerHTML = `<img src="${src}" alt="Foto">`; o.onclick = () => o.remove(); document.body.appendChild(o);
   }
 
+  /* ---------- Arranque de la nube ---------- */
+  if (CLOUD) {
+    pull().finally(readyFn);
+    setTimeout(readyFn, 5000);
+    setInterval(() => { if (document.visibilityState !== 'hidden') pull(); }, 4000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull(); });
+    window.addEventListener('online', () => { pull(); push(); });
+  }
+
   window.TMG = {
-    KEY, QKEY, uid, dayKey, fmtTime, fmtDate, fmtDateTime, fmtNum, fmtUSD, fmtVES, fmtMoney, clone, esc, haversine, jitter,
+    KEY, QKEY, CLOUD, ready, cloudStatus, pull, uid, dayKey, fmtTime, fmtDate, fmtDateTime, fmtNum, fmtUSD, fmtVES, fmtMoney, clone, esc, haversine, jitter,
     icon, HSE_ITEMS, TYPE, METHOD, ROLE, FUEL, dIn, fmtIso, expStatus, expText, certName, certExp, unitBlocks, eqUsd, log, fuelPerf, askNewPass, expirations, tankLevel, tankEvent, tankStatus, notify, unseen, liquidate, account, impossibleHours, maintStatus, unitsInUse, load, save, reset, applyRecord, rejectRecord, computeAlerts,
     getQueue, isOnline, isForcedOffline, setForcedOffline, effectiveDb, submit, sync,
     currentTheme, applyTheme, toggleTheme, useRealGPS, setRealGPS, getGPS,

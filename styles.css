@@ -361,3 +361,10 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible,.chip:focus-visibl
 .nb-row .nb-txt{color:var(--text)}
 .nb-more{align-self:flex-start;margin-top:4px;background:none;border:0;padding:6px 0;font:inherit;font-size:13px;font-weight:600;color:var(--blue-tx);cursor:pointer;display:flex;gap:4px;align-items:center}
 .nb-more:hover{text-decoration:underline}
+
+.live.wait .dot{background:#F59E0B;animation:none}
+.live.off .dot{background:#9CA3AF;animation:none}
+.live.bad{color:var(--brand-red)}
+.live.bad .dot{background:var(--brand-red);animation:none}
+.live.wait{color:var(--amber-tx)}
+.live.off{color:var(--muted)}
